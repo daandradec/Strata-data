@@ -1,11 +1,12 @@
 # Default context: 131072 tokens (128K).
 # Starts the API/model through the model's run-*.bat without opening a browser.
-# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, quality, default) or qwen4-compact (Qwen4 Compact, speed).
+# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, default), qwen4-compact (Qwen4 Compact, fastest short replies)
+# or qwen4-ud (Qwen4 UD-Q4_K_XL: best measured quality and long-prompt speed, reads pictures).
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_model_qwen.ps1 -Model qwen4-compact
 # Right click > Run with PowerShell, Iniciar-Strata.bat or -Choose show a window to pick the model instead.
 [CmdletBinding()]
 param([string]$StrataRoot,
-      [ValidateSet('qwen38', 'qwen4-compact')][string]$Model = 'qwen38',
+      [ValidateSet('qwen38', 'qwen4-compact', 'qwen4-ud')][string]$Model = 'qwen38',
       [switch]$Choose,
       [Parameter(DontShow=$true)][switch]$FunctionsOnly)
 $ErrorActionPreference = 'Stop'
@@ -161,6 +162,7 @@ function Resolve-StrataModelProfile {
     $profiles = @{
         'qwen38'         = @('Qwen3.8 IQ3_XXS', 'iq3_xxs')
         'qwen4-compact'  = @('Qwen4 Compact', 'qwen4-35b-a3b-compact')
+        'qwen4-ud'       = @('Qwen4 UD-Q4_K_XL', 'qwen4-35b-a3b-ud-q4_k_xl')
     }
     $label, $stem = $profiles[$Model]
     return [pscustomobject]@{
@@ -236,37 +238,49 @@ function Test-StrataPickerLaunch {
     return $CommandLine.IndexOf($ScriptPath, [StringComparison]::OrdinalIgnoreCase) -ge 0
 }
 
+function Get-StrataModelChoices {
+    # The picker's buttons, in order; the first is the default (Enter).
+    return @(
+        [pscustomobject]@{ Model = 'qwen38'; Text = 'Qwen3.8 IQ3_XXS - el actual por defecto' },
+        [pscustomobject]@{ Model = 'qwen4-compact'; Text = 'Qwen4 Compact - respuestas cortas al instante' },
+        [pscustomobject]@{ Model = 'qwen4-ud'; Text = 'Qwen4 UD-Q4_K_XL - mas calidad, lee imagenes' })
+}
+
 function Show-StrataModelPicker {
-    # Returns 'qwen38', 'qwen4-compact', or $null when the window is closed or cancelled.
+    # Returns the chosen -Model value, or $null when the window is closed or cancelled.
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     [System.Windows.Forms.Application]::EnableVisualStyles()
+    $choices = @(Get-StrataModelChoices)
     $form = New-Object System.Windows.Forms.Form
     $form.Text = 'Strata'; $form.StartPosition = 'CenterScreen'; $form.TopMost = $true
     $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $false
-    $form.ClientSize = New-Object System.Drawing.Size(380, 190)
+    $form.ClientSize = New-Object System.Drawing.Size(420, (110 + 45 * $choices.Count))
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
     $label = New-Object System.Windows.Forms.Label
     $label.Text = 'Que modelo quieres levantar?'; $label.AutoSize = $true
     $label.Location = New-Object System.Drawing.Point(20, 18); $form.Controls.Add($label)
-    $buttons = @(
-        @('Qwen3.8 IQ3_XXS - calidad', [System.Windows.Forms.DialogResult]::Yes, 50),
-        @('Qwen4 Compact - velocidad', [System.Windows.Forms.DialogResult]::No, 95),
-        @('Cancelar', [System.Windows.Forms.DialogResult]::Cancel, 145))
-    foreach ($spec in $buttons) {
+    $top = 50
+    foreach ($choice in $choices) {
         $button = New-Object System.Windows.Forms.Button
-        $button.Text = $spec[0]; $button.DialogResult = $spec[1]
-        $width = if ($spec[1] -eq [System.Windows.Forms.DialogResult]::Cancel) { 110 } else { 340 }
-        $left = if ($width -eq 110) { 250 } else { 20 }
-        $button.Size = New-Object System.Drawing.Size($width, 36)
-        $button.Location = New-Object System.Drawing.Point($left, $spec[2])
+        $button.Text = $choice.Text; $button.Tag = $choice.Model
+        $button.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        $button.Size = New-Object System.Drawing.Size(380, 36)
+        $button.Location = New-Object System.Drawing.Point(20, $top)
+        $button.Add_Click({ $this.FindForm().Tag = $this.Tag })
         $form.Controls.Add($button)
-        if ($spec[1] -eq [System.Windows.Forms.DialogResult]::Yes) { $form.AcceptButton = $button }
-        if ($spec[1] -eq [System.Windows.Forms.DialogResult]::Cancel) { $form.CancelButton = $button }
+        if ($top -eq 50) { $form.AcceptButton = $button }
+        $top += 45
     }
-    try { $answer = $form.ShowDialog() } finally { $form.Dispose() }
-    if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) { return 'qwen38' }
-    if ($answer -eq [System.Windows.Forms.DialogResult]::No) { return 'qwen4-compact' }
-    return $null
+    $cancel = New-Object System.Windows.Forms.Button
+    $cancel.Text = 'Cancelar'; $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $cancel.Size = New-Object System.Drawing.Size(110, 36)
+    $cancel.Location = New-Object System.Drawing.Point(290, ($top + 10))
+    $form.Controls.Add($cancel); $form.CancelButton = $cancel
+    try {
+        $answer = $form.ShowDialog()
+        if ($answer -eq [System.Windows.Forms.DialogResult]::OK -and $form.Tag) { return [string]$form.Tag }
+        return $null
+    } finally { $form.Dispose() }
 }
 
 if ($FunctionsOnly) { return }

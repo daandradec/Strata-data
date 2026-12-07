@@ -4,10 +4,11 @@
 # PreferredPort defaults to the configured model port. For configured ports above 8099,
 # the implicit maximum follows that port; an explicit MaxPort remains authoritative.
 [CmdletBinding()]
-# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, quality, default) or qwen4-compact (Qwen4 Compact, speed).
+# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, default), qwen4-compact (Qwen4 Compact, fastest short replies)
+# or qwen4-ud (Qwen4 UD-Q4_K_XL: best measured quality and long-prompt speed, reads pictures).
 param(
     [string]$StrataRoot,
-    [ValidateSet('qwen38', 'qwen4-compact')][string]$Model = 'qwen38',
+    [ValidateSet('qwen38', 'qwen4-compact', 'qwen4-ud')][string]$Model = 'qwen38',
     [ValidateRange(1024, 65535)][int]$PreferredPort = 8080,
     [ValidateRange(1024, 65535)][int]$MaxPort = 8099,
     [switch]$NoBrowser
@@ -165,6 +166,7 @@ function Resolve-StrataModelProfile {
     $profiles = @{
         'qwen38'         = @('Qwen3.8 IQ3_XXS', 'iq3_xxs')
         'qwen4-compact'  = @('Qwen4 Compact', 'qwen4-35b-a3b-compact')
+        'qwen4-ud'       = @('Qwen4 UD-Q4_K_XL', 'qwen4-35b-a3b-ud-q4_k_xl')
     }
     $label, $stem = $profiles[$Model]
     return [pscustomobject]@{

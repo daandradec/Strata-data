@@ -303,6 +303,22 @@ class LauncherTests(unittest.TestCase):
         expected = self.root / "run-qwen4-35b-a3b-compact.bat"
         self.rejected(self.invoke("-Model qwen4-compact", main=True), f"No se encontro {expected}")
 
+    def test_both_launchers_accept_qwen4_ud(self):
+        self.configure(38181)
+        # The model launcher looks for the start script first, the web launcher for the run config first.
+        for main, missing in ((True, "run-qwen4-35b-a3b-ud-q4_k_xl.bat"), (False, "strata-qwen4-35b-a3b-ud-q4_k_xl.json")):
+            with self.subTest(main=main):
+                options = ("-Model qwen4-ud",) if main else ("-NoBrowser", "-Model qwen4-ud")
+                self.rejected(self.invoke(*options, main=main), f"No se encontro {self.root / missing}")
+
+    def test_picker_offers_the_three_models_with_qwen38_first(self):
+        code = ". " + quote(ROOT / "start_model_qwen.ps1") + " -FunctionsOnly; (Get-StrataModelChoices | ForEach-Object { $_.Model }) -join ','"
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                 "-Command", code], capture_output=True, text=True, timeout=20,
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual((result.returncode, result.stdout.strip(), result.stderr),
+                         (0, "qwen38,qwen4-compact,qwen4-ud", ""))
+
 
 if __name__ == "__main__":
     unittest.main()
