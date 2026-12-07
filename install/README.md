@@ -20,8 +20,11 @@ Dos perfiles fijos, ambos con contexto **131072 (128K)**, puerto **38181** y hos
 | Qwen4 Compact (`qwen4-35b-a3b-compact`) | velocidad | ~34 GB | 32 GiB de RAM y GPU de 11.5 GiB de VRAM |
 
 Cada perfil se comprueba por separado (IQ3_XXS primero, luego Compact). Se
-instala cada perfil que supere su comprobación; los demás se informan como
-omitidos con sus errores. El instalador solo falla si **ningún** perfil la supera.
+instala cada perfil que supere su comprobación. Un perfil que no la supera, que
+falla al instalarse (se deshace) o cuya configuración fue personalizada a mano
+(no se toca) se informa como omitido con su motivo, y el otro perfil sigue. El
+instalador solo falla si **ningún** perfil queda instalado. Una configuración
+sin `host` vale como `127.0.0.1`: es lo que usa el servidor por defecto.
 
 ## Qué hace
 

@@ -233,6 +233,10 @@ class LauncherTests(unittest.TestCase):
         data.update(exe="component:strata-q4-lite/strata-q4-lite",
                     args=["--model", "Compact.strata", "--max-ctx", ctx, "--kv", "int8"])
         config.write_text(json.dumps(data))
+        # A real console program that rejects the server arguments and exits at once. An empty
+        # python.exe would make Windows show a "cannot run this app" dialog and hang the web launcher.
+        shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32/where.exe",
+                        self.root / "terminal/.venv/Scripts/python.exe")
         return config
 
     def test_compact_cold_start_reaches_the_server_for_both_launchers(self):

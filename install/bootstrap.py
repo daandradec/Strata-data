@@ -228,11 +228,12 @@ def same(path, expected, message):
         raise InstallError(message)
 
 
-def profile_config(data, fork, model, require_host):
+def profile_config(data, fork, model):
     """Checks shared by both profiles; returns (cfg, args, terminal)."""
     profile, term = PROFILES[model], terminal(fork)
     cfg = json_read(term / profile["files"][0]) or {}
-    host_ok = cfg.get("host") == "127.0.0.1" if require_host else cfg.get("host") in (None, "127.0.0.1")
+    # No host means loopback: terminal/serve/server.py falls back to 127.0.0.1 (the run scripts pass no --host).
+    host_ok = cfg.get("host") in (None, "127.0.0.1")
     if not cfg or cfg.get("model_name") != profile["model"] or cfg.get("port") != PORT or not host_ok:
         raise InstallError(f"La configuracion local no coincide con {profile['label']}/128K/{PORT}.")
     if any(cfg.get(key) for key in PRIVATE_KEYS):
@@ -257,7 +258,7 @@ def tokenizer_files(cfg, data, expected):
 
 
 def verify_iq3(data, fork):
-    cfg, args, term = profile_config(data, fork, "IQ3_XXS", require_host=True)
+    cfg, args, term = profile_config(data, fork, "IQ3_XXS")
     if value(args, "--max-context") != str(CONTEXT):
         raise InstallError("El contexto no es 131072.")
     asset(cfg.get("exe", ""), term)
@@ -287,7 +288,7 @@ def verify_iq3(data, fork):
 
 
 def verify_compact(data, fork):
-    cfg, args, _ = profile_config(data, fork, "Compact", require_host=False)
+    cfg, args, _ = profile_config(data, fork, "Compact")
     if cfg.get("exe") != COMPONENT_EXE:
         raise InstallError("La configuracion Compact no usa el engine strata-q4-lite.")
     if value(args, "--max-ctx") != str(CONTEXT):
@@ -404,10 +405,14 @@ def prepare(data, fork, runner=native, verifier=verify):
         if errors is not None:
             skipped[model] = errors
             continue
-        results[model] = install_profile(data, fork, state, model, source, runner, verifier)
+        try:
+            results[model] = install_profile(data, fork, state, model, source, runner, verifier)
+        except InstallError as error:
+            # Already rolled back; a refused or failed profile must not hide the other one.
+            skipped[model] = [str(error)]
     if not results:
         detail = " | ".join(f"{PROFILES[model]['label']}: " + "; ".join(errors) for model, errors in skipped.items())
-        raise InstallError("Este equipo no supera la comprobacion segura de ningun perfil: " + detail)
+        raise InstallError("No se instalo ningun perfil: " + detail)
     words = {"installed": "instalado y configurado", "reused": "ya era valido; no se reinstalo"}
     parts = [f"{PROFILES[model]['label']}: {words[status]}." for model, status in results.items()]
     parts += [f"{PROFILES[model]['label']}: omitido ({'; '.join(errors)})." for model, errors in skipped.items()]

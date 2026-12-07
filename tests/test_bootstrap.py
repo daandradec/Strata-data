@@ -246,10 +246,23 @@ class BootstrapWorkerTests(unittest.TestCase):
         self.ccfg.write_bytes(b'{"user":"changed after install"}')
         b.source_status.return_value = ("synthetic-commit", [self.ccfg.name], set(b.GENERATED))
         self.calls.clear()
-        with self.assertRaisesRegex(b.InstallError, "personalizada"):
-            self.prepare()
+        result = self.prepare()
+        self.assertEqual(result["profiles"], {IQ3: "reused"})
+        self.assertIn("personalizada", result["skipped"][COMPACT][0])
         self.assertEqual(self.installs(), [])
         self.assertIn(b"changed after install", self.ccfg.read_bytes())
+
+    def test_unowned_personalized_profile_does_not_block_the_other(self):
+        b.source_status.return_value = ("synthetic-commit", [], set())
+        for p in self.files[COMPACT]:
+            p.unlink()
+        before = self.cfg.read_bytes()
+        result = self.prepare()
+        self.assertEqual(result["profiles"], {COMPACT: "installed"})
+        self.assertIn("personalizada", result["skipped"][IQ3][0])
+        self.assertIn("omitido", result["message"])
+        self.assertEqual(self.installs(), [COMPACT])
+        self.assertEqual(self.cfg.read_bytes(), before)
 
     def test_owned_config_can_be_repaired_after_missing_asset(self):
         self.prepare()
@@ -263,8 +276,9 @@ class BootstrapWorkerTests(unittest.TestCase):
         self.ready[IQ3] = False
         b.source_status.return_value = ("synthetic-commit", [], set())
         self.cfg.write_bytes(b'{"user":"untracked personalization"}')
-        with self.assertRaises(b.InstallError):
-            self.prepare()
+        result = self.prepare()
+        self.assertEqual(result["profiles"], {COMPACT: "reused"})
+        self.assertIn("personalizada", result["skipped"][IQ3][0])
         self.assertIn(b"untracked personalization", self.cfg.read_bytes())
 
     def test_unowned_ignored_config_is_not_replaced(self):
@@ -402,6 +416,16 @@ class BootstrapWorkerTests(unittest.TestCase):
     def test_verify_iq3_accepts_the_terminal_layout(self):
         self.iq3_fixture()
         self.assertEqual(b.verify(self.data, self.fork, IQ3)["model_name"], "qwen3.8-flash-next-iq3_xxs")
+
+    def test_verify_accepts_a_config_without_host_because_the_server_defaults_to_loopback(self):
+        for model, fixture in ((IQ3, self.iq3_fixture), (COMPACT, self.compact_fixture)):
+            with self.subTest(model=model):
+                fixture()
+                path = self.term / b.PROFILES[model]["files"][0]
+                cfg = json.loads(path.read_text())
+                cfg.pop("host", None)
+                path.write_text(json.dumps(cfg))
+                self.assertEqual(b.verify(self.data, self.fork, model)["port"], 38181)
 
     def test_verify_iq3_rejects_old_layout_and_wrong_profile(self):
         old_engine = self.touch(self.fork / "engine/strata.exe")
