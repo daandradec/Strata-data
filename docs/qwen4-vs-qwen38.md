@@ -71,3 +71,28 @@ UD-Q4_K_XL download was still going (`bench/run3-during-download/`) is not used.
 - Pictures on the CPU: a 320x160 PNG with "STRATA 742" and a red circle was answered in 0.9 s with
   "STRATA 742, a red circle."
 - Not measured: UD-Q4_K_XL with WSL/Docker running (only 7.8 GB of RAM stays free with it loaded).
+
+## Qwen3.8 IQ3_XXS against Qwen4 UD-Q4_K_XL (2026-12-07)
+
+Same PC and conditions as above (`bench/run4.sh`, results in `bench/run3/`). The 11 checked tasks ran with three
+sampling seeds per model (1234, 7, 42; `tools/local_compare.py --seed`), so each model gave 33 checked answers.
+
+| | Qwen3.8 IQ3_XXS | Qwen4 UD-Q4_K_XL |
+| --- | --- | --- |
+| Checked answers passed | **32/33** (missed code-bugfix once) | 31/33 (missed probability twice) |
+| 111K needle | pass | pass |
+| Decode, real requests (tok/s, server log) | 48-75 | 124-193 |
+| Chat / agent decode, speed suite (tok/s) | 62.0 / 63.9 (2026-12-06) | **157.5 / 193.6** |
+| 4K / 16K / 32K prompt (tok/s) | 2,291 / 3,657 / 3,688 (2026-12-06) | **5,149 / 5,818 / 5,950** |
+| 2 clients at once, total (tok/s) | 30.3 | **118.6** |
+| RAM free, loaded | 3.3 GB | **7.8 GB** |
+| VRAM used, loaded | 14.4 GB | 14.8 GB |
+| Pictures | no | **yes, on the CPU** |
+| Disk | 73 GB | 63 GB |
+
+- Today's Qwen3.8 speed-suite run measured only 35.3 tok/s chat decode and 1,075 / 1,902 / 2,211 tok/s prompts,
+  while its own answer-checked requests an hour later ran at 48-75 tok/s, as on 2026-12-06. That run is treated as
+  an outlier (cause not found); the table uses the 2026-12-06 speed suite for Qwen3.8.
+- On this suite the two models are equal in quality within one answer; UD-Q4_K_XL is 2.5-3 times faster, reads its
+  prompts faster, leaves more RAM free and reads pictures. The suite is small (11 tasks); harder or longer tasks
+  were not compared.
