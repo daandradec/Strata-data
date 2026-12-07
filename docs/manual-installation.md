@@ -48,14 +48,17 @@ sin usar necesariamente la unidad E:. Los lanzadores incluidos son para Windows;
 en Linux se necesita el arranque nativo de Strata, no estos scripts Win32.
 
 Para reproducir las personalizaciones actuales, usar la rama
-**`strata-local-installation` del fork Strata**, no su `main`. Esa rama está
-publicada y contiene los ajustes locales; `Strata-data` usa `main`.
+**`qwen4-local` del fork Strata** (Strata 0.2.x), no su `main`. Esa rama está
+publicada y contiene los ajustes locales; `Strata-data` usa `main`. En 0.2.x el
+instalador, su `.venv` y los archivos generados viven en `Strata\terminal\`.
 
 ### 1. Preparar una ubicación nueva
 
 Requisitos: Git instalado, Windows con PowerShell, conexión para las descargas y
-hardware/espacio suficientes para IQ3_XXS con contexto 128K. El instalador prepara
-el entorno privado de Python y el engine; no se copian desde otro computador.
+hardware/espacio suficientes para al menos uno de los perfiles con contexto 128K:
+Qwen3.8 IQ3_XXS (~76 GB; 60 GiB de RAM y 15.5 GiB de VRAM) o Qwen4 Compact
+(~34 GB; 32 GiB de RAM y 11.5 GiB de VRAM). El instalador prepara el entorno
+privado de Python y el engine; no se copian desde otro computador.
 
 Abrir PowerShell y comprobar que Git está disponible:
 
@@ -88,14 +91,14 @@ Primero clonar ambos repositorios; **después** ejecutar el instalador. Así
 `Strata-data` ya es un repositorio Git cuando Strata empieza a guardar sus datos.
 
 ```powershell
-git clone --branch strata-local-installation https://github.com/daandradec/Strata.git "$base\Strata"
+git clone --branch qwen4-local https://github.com/daandradec/Strata.git "$base\Strata"
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo clonar el fork Strata.' }
 
 git clone --branch main https://github.com/daandradec/Strata-data.git "$base\Strata-data"
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo clonar Strata-data.' }
 ```
 
-`--branch strata-local-installation` selecciona las personalizaciones del fork;
+`--branch qwen4-local` selecciona las personalizaciones del fork;
 clonar solamente su `main` no reproduce esta instalación. El segundo comando
 recupera los lanzadores vigentes y la extensión, no los pesos del modelo.
 
@@ -103,7 +106,7 @@ Comprobar las ramas:
 
 ```powershell
 git -C "$base\Strata" branch --show-current
-# Esperado: strata-local-installation
+# Esperado: qwen4-local
 git -C "$base\Strata-data" branch --show-current
 # Esperado: main
 ```
@@ -118,11 +121,16 @@ Strata-local/
 
 **Clonar respalda código, no instala el modelo ni el entorno Python/engine.**
 
-### 3. Instalar IQ3_XXS sin arrancarlo automáticamente
+### 3. Instalar los modelos sin arrancarlos automáticamente
 
-Solo si el equipo es adecuado para ese modelo/contexto, ejecutar el instalador
-normal del fork. Se usa `--setup` explícitamente para generar configuración con
-las rutas y el hardware nuevos, en lugar de arrancar con archivos heredados:
+La vía recomendada es el [instalador de un comando](../install/README.md): comprueba
+y, si el equipo lo admite, instala Qwen3.8 IQ3_XXS y Qwen4 Compact con
+`terminal\setup.py --bootstrap-check/--bootstrap-install --bootstrap-model IQ3_XXS|Compact`.
+
+Manualmente, solo si el equipo es adecuado para ese modelo/contexto, ejecutar el
+instalador normal del fork. Se usa `--setup` explícitamente para generar
+configuración con las rutas y el hardware nuevos, en lugar de arrancar con
+archivos heredados. Qwen3.8 IQ3_XXS:
 
 ```powershell
 & "$base\Strata\START-HERE.bat" --setup --family qwen --model IQ3_XXS `
@@ -141,38 +149,52 @@ if ($LASTEXITCODE -ne 0) { throw 'La instalación no terminó correctamente. Rev
 | `--data-dir` | Guarda los pesos y paquetes junto a este repo, aunque hubiera otra ruta recordada. |
 | `--no-browser --no-start` | Instala sin abrir navegador ni cargar el modelo al terminar. |
 
-Seguir las indicaciones del instalador y esperar a que finalice sin errores.
-El instalador debe generar `.venv`, `strata-iq3_xxs.json` y `run-iq3_xxs.bat` con
-las rutas y el hardware de esa máquina, y descargar o reutilizar los pesos.
-
-Comprobar que existen los archivos básicos; las tres respuestas deben ser `True`:
+Qwen4 Compact, con las mismas opciones y otro modelo:
 
 ```powershell
-Test-Path -LiteralPath "$base\Strata\.venv\Scripts\python.exe"
-Test-Path -LiteralPath "$base\Strata\strata-iq3_xxs.json"
-Test-Path -LiteralPath "$base\Strata\run-iq3_xxs.bat"
+& "$base\Strata\START-HERE.bat" --setup --family qwen4-35b-a3b --model Compact `
+    --context 131072 --port 38181 --host 127.0.0.1 `
+    --data-dir "$base\Strata-data" --no-browser --no-start
+if ($LASTEXITCODE -ne 0) { throw 'La instalación no terminó correctamente. Revisar el error antes de arrancar.' }
+```
+
+Seguir las indicaciones del instalador y esperar a que finalice sin errores.
+El instalador debe generar en `Strata\terminal\` la `.venv`, `strata-iq3_xxs.json`
+y `run-iq3_xxs.bat` (Compact: `strata-qwen4-35b-a3b-compact.json` y
+`run-qwen4-35b-a3b-compact.bat`) con las rutas y el hardware de esa máquina, y
+descargar o reutilizar los pesos.
+
+Comprobar que existen los archivos básicos; las respuestas deben ser `True`:
+
+```powershell
+Test-Path -LiteralPath "$base\Strata\terminal\.venv\Scripts\python.exe"
+Test-Path -LiteralPath "$base\Strata\terminal\strata-iq3_xxs.json"
+Test-Path -LiteralPath "$base\Strata\terminal\run-iq3_xxs.bat"
+Test-Path -LiteralPath "$base\Strata\terminal\strata-qwen4-35b-a3b-compact.json"  # si se instaló Compact
 ```
 
 No copiar la `.venv` ni los JSON/batches generados de otro computador: contienen
 rutas y decisiones de hardware locales. Tampoco usar el migrador histórico
 `install-iq3_xxs-local.py`, que contiene rutas específicas del equipo original.
-Si se instala otro modelo, estos dos lanzadores IQ3_XXS no lo seleccionan: usar el
-arranque nativo correspondiente o adaptar los lanzadores de forma explícita.
+Los lanzadores solo conocen estos dos perfiles (`-Model qwen38` y
+`-Model qwen4-compact`); otro modelo necesita su arranque nativo.
 
 ### 4. Arrancar manualmente
 
-Elegir **una** de estas opciones, no ambas para cargar dos servidores:
+Elegir **una** de estas opciones, no ambas para cargar dos servidores. Un modelo a
+la vez en el puerto 38181; `-Model qwen38` (Qwen3.8 IQ3_XXS, predeterminado) o
+`-Model qwen4-compact` (Qwen4 Compact):
 
 ```powershell
 # Modelo/API sin navegador:
-powershell -NoProfile -ExecutionPolicy Bypass -File "$base\Strata-data\start_model_qwen.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$base\Strata-data\start_model_qwen.ps1" -Model qwen38
 ```
 
 O bien:
 
 ```powershell
 # Modelo con interfaz web; puede reutilizar un Strata compatible ya activo:
-powershell -NoProfile -ExecutionPolicy Bypass -File "$base\Strata-data\start_web_strata.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$base\Strata-data\start_web_strata.ps1" -Model qwen4-compact
 ```
 
 Mantener abierta la consola que cargó el modelo y esperar el mensaje `Listo`.
@@ -190,7 +212,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:38181/v1/models'
 ```
 
 El estado esperado incluye `loaded = True`, `max_context = 131072` y el modelo
-`qwen3.8-flash-next-iq3_xxs`. Si la carga sigue en curso, esperar y volver a
+`qwen3.8-flash-next-iq3_xxs` o `qwen4-35b-a3b-compact`. Si la carga sigue en curso, esperar y volver a
 consultar. Un puerto ocupado por otro servicio no demuestra que Strata esté listo.
 
 ### 6. Integrar Gentle Shell, si se necesita
@@ -202,9 +224,12 @@ Gentle Shell y sus ajustes se preparan por separado; no se instalan al clonar:
 | Proveedor | `strata` |
 | API | `openai-completions` |
 | Base URL | `http://127.0.0.1:38181/v1` |
-| ID del modelo dentro del proveedor | `qwen3.8-flash-next-iq3_xxs` |
-| Referencia completa en los ajustes | `strata/qwen3.8-flash-next-iq3_xxs` |
-| Ventana de contexto | `131072` |
+| IDs de los modelos dentro del proveedor | `qwen3.8-flash-next-iq3_xxs`, `qwen4-35b-a3b-compact` |
+| Referencias completas en los ajustes | `strata/qwen3.8-flash-next-iq3_xxs`, `strata/qwen4-35b-a3b-compact` |
+| Ventana de contexto / `maxTokens` | `131072` / `8192` |
+
+El [instalador de un comando](../install/README.md) con `-IntegrarGentleShell` aplica
+estos valores (y pensamiento `high`) con respaldo, sin reemplazar otros modelos.
 
 Para la compactación, integrar
 [`settings.fragment.json`](../extensions/strata-compaction/settings.fragment.json)
@@ -233,7 +258,8 @@ esfuerzo de pensamiento no viajan en este repo.
   matan procesos ajenos. Si se elige otro puerto, mantener coherentes el instalador
   y la URL del cliente.
 - **Modelo distinto o contexto incompatible:** usar la configuración y el
-  lanzador correspondientes; estos scripts están orientados a IQ3_XXS/128K.
+  lanzador correspondientes; estos scripts están orientados a Qwen3.8 IQ3_XXS y
+  Qwen4 Compact con 128K.
 - **La API funciona pero Gentle Shell no:** revisar proveedor, URL, ID del modelo
   y ruta de la extensión del nuevo equipo.
 

@@ -1,4 +1,5 @@
-# Windows PowerShell 5.1+. Installs the fixed profile; never loads the model.
+# Windows PowerShell 5.1+. Installs the fixed profiles (Qwen3.8 IQ3_XXS and Qwen4 Compact,
+# 128K, port 38181) of the qwen4-local fork; never loads a model.
 [CmdletBinding()]
 param(
     [switch]$SinGentleShell,
@@ -81,13 +82,16 @@ function Assert-InstallRepository {
     if ($origin -notin $allowed) { throw 'La carpeta Strata pertenece a otro repositorio. No se modifico.' }
     $changed = (Invoke-InstallGit $Git $Root @('diff','--name-only','HEAD') $State).Text
     foreach ($name in @($changed -split '\r?\n' | Where-Object { $_ })) {
-        if ($name -notin @('strata-iq3_xxs.json','run-iq3_xxs.bat')) { throw 'Hay cambios locales de codigo en Strata. Guardalos antes de continuar.' }
+        if ($name -notin @('terminal/strata-iq3_xxs.json','terminal/run-iq3_xxs.bat',
+                           'terminal/strata-qwen4-35b-a3b-compact.json','terminal/run-qwen4-35b-a3b-compact.bat')) {
+            throw 'Hay cambios locales de codigo en Strata. Guardalos antes de continuar.'
+        }
     }
 }
 
 function Ensure-InstallFork {
     param([string]$Git, [string]$Fork, [string]$State)
-    $branch = 'strata-local-installation'
+    $branch = 'qwen4-local'
     if (-not (Test-Path -LiteralPath $Fork)) {
         $stage = Join-Path $State ('clone-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $stage | Out-Null
@@ -105,7 +109,7 @@ function Ensure-InstallFork {
     }
     Assert-InstallRepository $Git $Fork $State
     $current = (Invoke-InstallGit $Git $Fork @('branch','--show-current') $State).Text
-    $protocol = Join-Path $Fork 'tools\bootstrap_setup.py'
+    $protocol = Join-Path $Fork 'terminal\bootstrap_setup.py'
     if ($current -ne $branch -or -not (Test-Path -LiteralPath $protocol)) {
         # Existing customizations are never discarded to switch/update a checkout.
         if ((Invoke-InstallGit $Git $Fork @('status','--porcelain') $State).Text) {
@@ -120,7 +124,7 @@ function Ensure-InstallFork {
         Invoke-InstallGit $Git $Fork @('merge','--ff-only',('origin/' + $branch)) $State | Out-Null
     }
     Assert-InstallRepository $Git $Fork $State
-    Invoke-InstallGit $Git $Fork @('ls-files','--error-unmatch','setup.py','START-HERE.bat','tools/bootstrap_setup.py') $State | Out-Null
+    Invoke-InstallGit $Git $Fork @('ls-files','--error-unmatch','terminal/setup.py','START-HERE.bat','terminal/bootstrap_setup.py') $State | Out-Null
     if (-not (Test-Path -LiteralPath $protocol)) { throw 'El fork aun no incluye el instalador seguro. No se inicio la instalacion.' }
 }
 
@@ -156,31 +160,37 @@ try {
     Write-Host '[1/4] Comprobando el fork Strata y su rama...'
     Ensure-InstallFork $git $layout.Fork $layout.State
     Write-Host '[2/4] Preparando Python privado...'
-    $python = Join-Path $layout.Fork '.venv\Scripts\python.exe'
+    $python = Join-Path $layout.Fork 'terminal\.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $python)) {
-        # --help exits argparse before hardware/data_folder; bootstrap Python/venv only.
+        # --help exits argparse before hardware/data_folder; bootstrap Python/terminal\.venv only.
         $result = Invoke-InstallCommand (Join-Path $layout.Fork 'START-HERE.bat') @('--help') $layout.Fork $layout.State
         if ($result.Code -ne 0 -or -not (Test-Path -LiteralPath $python)) { throw "No se pudo preparar Python. Registro: $($result.ErrorLog)" }
     }
     $version = Invoke-InstallCommand $python @('-c','import sys,struct;print(sys.version_info.major,sys.version_info.minor,struct.calcsize(chr(80))*8)') $layout.Fork $layout.State
     $numbers = @($version.Text -split ' ')
     if ($version.Code -ne 0 -or $numbers.Count -ne 3 -or [int]$numbers[0] -ne 3 -or [int]$numbers[1] -lt 10 -or [int]$numbers[2] -ne 64) { throw 'El entorno Python no es valido (se requiere Python 3.10+ de 64 bits). No se reemplazo.' }
-    Write-Host '[3/4] Comprobando e instalando IQ3_XXS / 128K / puerto 38181...'
-    Write-Host 'Si faltan los pesos, se descargaran aproximadamente 76 GB, mas dependencias. Puede tardar bastante.'
+    Write-Host '[3/4] Comprobando e instalando Qwen3.8 IQ3_XXS y Qwen4 Compact / 128K / puerto 38181...'
+    Write-Host 'Cada perfil se instala solo si este equipo supera su comprobacion:'
+    Write-Host '  Qwen3.8 IQ3_XXS (calidad): ~76 GB; requiere 60 GiB de RAM y 15.5 GiB de VRAM.'
+    Write-Host '  Qwen4 Compact (velocidad): ~34 GB; requiere 32 GiB de RAM y 11.5 GiB de VRAM.'
+    Write-Host 'Si faltan los pesos se descargan, mas dependencias. Puede tardar bastante.'
     $answer = Invoke-InstallWorker $python $worker @('prepare','--data-dir',$layout.Data,'--strata-dir',$layout.Fork) $layout.Data $layout.State
     Write-Host $answer.message
     Write-Host '[4/4] Integracion opcional con Gentle Shell...'
     $agent = Join-Path $HOME '.gentle-shell\agent'
     $integrate = $IntegrarGentleShell.IsPresent
     if (-not $SinGentleShell -and -not $integrate -and (Test-Path -LiteralPath $agent)) {
-        $choice = Read-Host 'Configurar este modelo en Gentle Shell con respaldo de ajustes? [s/N]'
+        $choice = Read-Host 'Configurar Qwen3.8 IQ3_XXS y Qwen4 Compact en Gentle Shell con respaldo de ajustes? [s/N]'
         $integrate = $choice -in @('s','si')
     }
     if ($integrate) {
         $answer = Invoke-InstallWorker $python $worker @('gentle','--data-dir',$layout.Data,'--agent-dir',$agent) $layout.Data $layout.State
         Write-Host $answer.message
     }
-    Write-Host 'Listo. El modelo NO se inicio. Para usarlo, ejecuta start_model_qwen.ps1 o start_web_strata.ps1 en Strata-data.' -ForegroundColor Green
+    Write-Host 'Listo. El modelo NO se inicio. Un modelo a la vez en el puerto 38181:' -ForegroundColor Green
+    Write-Host '  start_model_qwen.ps1 -Model qwen38          (Qwen3.8 IQ3_XXS, predeterminado)'
+    Write-Host '  start_model_qwen.ps1 -Model qwen4-compact   (Qwen4 Compact)'
+    Write-Host 'o start_web_strata.ps1 con el mismo -Model, en Strata-data.'
     exit 0
 } catch {
     Write-Host ('No se completo la instalacion: ' + $_.Exception.Message) -ForegroundColor Red

@@ -15,10 +15,28 @@ import sys
 import uuid
 
 FORK = "daandradec/strata"
-BRANCH = "strata-local-installation"
-MODEL = "qwen3.8-flash-next-iq3_xxs"
+BRANCH = "qwen4-local"
+# Strata 0.2.x: setup, its .venv and every generated file live in <checkout>/terminal.
+TERMINAL = "terminal"
+ENTRY_POINTS = ("terminal/setup.py", "START-HERE.bat", "terminal/bootstrap_setup.py")
+PROTOCOL = 2
+CONTEXT = 131072
+PORT = 38181
+BASE_URL = "http://127.0.0.1:38181/v1"
+# The Qwen4 engine is a Strata component outside the checkout (%LOCALAPPDATA%\Strata\components).
+COMPONENT_EXE = "component:strata-q4-lite/strata-q4-lite"
+PRIVATE_KEYS = ("before_load", "mcp_servers", "api_key")
+ORDER = ("IQ3_XXS", "Compact")   # check/install order; IQ3_XXS stays the default profile
+PROFILES = {
+    "IQ3_XXS": {"label": "Qwen3.8 IQ3_XXS", "model": "qwen3.8-flash-next-iq3_xxs", "name": "qwen3.8-flash-strata",
+                "files": ("strata-iq3_xxs.json", "run-iq3_xxs.bat")},
+    "Compact": {"label": "Qwen4 Compact", "model": "qwen4-35b-a3b-compact", "name": "qwen4-35b-a3b-compact-strata",
+                "files": ("strata-qwen4-35b-a3b-compact.json", "run-qwen4-35b-a3b-compact.bat")},
+}
+GENERATED = tuple(name for model in ORDER for name in PROFILES[model]["files"])
+MODEL = PROFILES["IQ3_XXS"]["model"]
 REF = "strata/" + MODEL
-GENERATED = ("strata-iq3_xxs.json", "run-iq3_xxs.bat")
+REFS = tuple("strata/" + PROFILES[model]["model"] for model in ORDER)
 
 
 class InstallError(Exception):
@@ -43,6 +61,10 @@ def paths(data, fork):
     if not data.is_dir() or not fork.is_dir():
         raise InstallError("Falta el clon de datos o el fork Strata.")
     return data, fork
+
+
+def terminal(fork):
+    return regular_path(Path(fork) / TERMINAL)
 
 
 def json_read(path, default=None):
@@ -85,7 +107,8 @@ def recover_pending(data, fork, state, head):
     if not journal.exists():
         return
     record = json_read(journal)
-    if record.get("protocol") != 1 or record.get("fork_commit") != head or record.get("fork_dir") != str(fork.resolve()) or record.get("data_dir") != str(data.resolve()):
+    # Protocol 2 (fork terminal/bootstrap_setup.py): fork_dir is the checkout root, files live in terminal/.
+    if record.get("protocol") != PROTOCOL or record.get("fork_commit") != head or record.get("fork_dir") != str(fork.resolve()) or record.get("data_dir") != str(data.resolve()):
         raise InstallError("Hay una instalacion interrumpida de otra version/ruta. Sus respaldos se conservaron.")
     backup_name = record.get("backup", "")
     if not isinstance(backup_name, str) or not re.fullmatch(r"config-backup-[a-f0-9]{32}", backup_name):
@@ -94,15 +117,17 @@ def recover_pending(data, fork, state, head):
     originals, expected = record.get("before"), record.get("expected")
     if not isinstance(originals, dict) or set(originals) != set(GENERATED) or not isinstance(expected, dict) or not set(expected) <= set(GENERATED):
         raise InstallError("El registro de recuperacion esta incompleto; no se modificaron archivos.")
+    term = terminal(fork)
     completed = json_read(state / "installed.json", {})
-    if completed.get("transaction") == backup_name and completed.get("fork_commit") == head:
-        hashes = {name: digest(regular_path(fork / name)) if (fork / name).is_file() else None for name in GENERATED}
-        if hashes == completed.get("generated") and hashes == expected:
+    owned = completed.get("generated")
+    if expected and completed.get("transaction") == backup_name and completed.get("fork_commit") == head and isinstance(owned, dict):
+        hashes = {name: digest(regular_path(term / name)) if (term / name).is_file() else None for name in expected}
+        if all(hashes[name] == expected[name] == owned.get(name) for name in expected):
             journal.unlink()  # success was committed; do not roll a completed install back
             return
     restore = []
     for name in GENERATED:
-        target = regular_path(fork / name)
+        target = regular_path(term / name)
         original_hash = originals[name]
         content = None
         if original_hash is not None:
@@ -158,19 +183,21 @@ def origin_name(value):
 
 
 def source_status(fork):
+    """HEAD plus the generated files (by name) that Git reports as changed or tracked."""
     if Path(git(fork, "rev-parse", "--show-toplevel")).resolve() != fork.resolve():
         raise InstallError("Strata no es la raiz del repositorio esperado.")
     if origin_name(git(fork, "remote", "get-url", "origin")) != FORK:
         raise InstallError("La carpeta Strata no corresponde al fork daandradec/Strata.")
     if git(fork, "branch", "--show-current") != BRANCH:
-        raise InstallError("El fork no esta en strata-local-installation; no se cambio su rama.")
+        raise InstallError("El fork no esta en " + BRANCH + "; no se cambio su rama.")
+    generated = {TERMINAL + "/" + name: name for name in GENERATED}
     changed = git(fork, "diff", "--name-only", "HEAD").splitlines()
-    if any(name not in GENERATED for name in changed):
+    if any(name not in generated for name in changed):
         raise InstallError("Hay cambios locales de codigo en Strata. Guardalos antes de instalar.")
     # Never execute an untracked replacement for a trusted entry point.
-    git(fork, "ls-files", "--error-unmatch", "setup.py", "START-HERE.bat", "tools/bootstrap_setup.py")
-    tracked = set(git(fork, "ls-files", "--", *GENERATED).splitlines())
-    return git(fork, "rev-parse", "HEAD"), changed, tracked
+    git(fork, "ls-files", "--error-unmatch", *ENTRY_POINTS)
+    tracked = {generated[name] for name in git(fork, "ls-files", "--", *generated).splitlines() if name in generated}
+    return git(fork, "rev-parse", "HEAD"), [generated[name] for name in changed], tracked
 
 
 def value(args, flag):
@@ -196,41 +223,58 @@ def asset(candidate, parent, directory=False):
     return candidate
 
 
-def verify(data, fork):
-    """Structural verification only: no inference or model process is launched."""
-    cfg = json_read(fork / GENERATED[0])
-    if not cfg or cfg.get("model_name") != MODEL or cfg.get("port") != 38181 or cfg.get("host") != "127.0.0.1":
-        raise InstallError("La configuracion local no coincide con IQ3_XXS/128K/38181.")
-    if any(cfg.get(key) for key in ("before_load", "mcp_servers", "api_key")):
+def same(path, expected, message):
+    if Path(path).resolve() != Path(expected).resolve():
+        raise InstallError(message)
+
+
+def profile_config(data, fork, model, require_host):
+    """Checks shared by both profiles; returns (cfg, args, terminal)."""
+    profile, term = PROFILES[model], terminal(fork)
+    cfg = json_read(term / profile["files"][0]) or {}
+    host_ok = cfg.get("host") == "127.0.0.1" if require_host else cfg.get("host") in (None, "127.0.0.1")
+    if not cfg or cfg.get("model_name") != profile["model"] or cfg.get("port") != PORT or not host_ok:
+        raise InstallError(f"La configuracion local no coincide con {profile['label']}/128K/{PORT}.")
+    if any(cfg.get(key) for key in PRIVATE_KEYS):
         raise InstallError("Hay configuracion privada o hooks personalizados; no se modificaron.")
-    if Path(cfg.get("cwd", "")).resolve() != fork.resolve():
+    if not isinstance(cfg.get("cwd"), str) or Path(cfg["cwd"]).resolve() != term.resolve():
         raise InstallError("La configuracion conserva rutas de otro computador.")
     args = cfg.get("args")
     if not isinstance(args, list) or not all(isinstance(item, str) for item in args):
         raise InstallError("Argumentos del engine no validos.")
-    if value(args, "--max-context") != "131072":
-        raise InstallError("El contexto no es 131072.")
-    asset(cfg.get("exe", ""), fork)
-    asset(fork / ".venv/Scripts/python.exe", fork)
-    batch = asset(fork / GENERATED[1], fork)
+    asset(term / ".venv/Scripts/python.exe", term)
+    batch = asset(term / profile["files"][1], term)
     if str(fork).lower() not in batch.read_text(encoding="utf-8-sig").lower():
         raise InstallError("El batch conserva rutas antiguas.")
-    pack = asset(value(args, "--pack"), data, directory=True)
-    if pack.resolve() != (data / "packs/iq3_xxs").resolve():
-        raise InstallError("El pack pertenece a otro perfil.")
-    for name in ("dense.bin", "index.txt", "native_experts.txt"):
-        asset(pack / name, data)
+    return cfg, args, term
+
+
+def tokenizer_files(cfg, data, expected):
     tokenizer = asset(cfg.get("tokenizer", ""), data, directory=True)
-    if tokenizer.resolve() != (pack / "tokenizer").resolve():
-        raise InstallError("El tokenizer pertenece a otro pack.")
+    same(tokenizer, expected, "El tokenizer pertenece a otro pack.")
     for name in ("vocab.json", "merges.txt", "token_type.json"):
         asset(tokenizer / name, data)
+
+
+def verify_iq3(data, fork):
+    cfg, args, term = profile_config(data, fork, "IQ3_XXS", require_host=True)
+    if value(args, "--max-context") != str(CONTEXT):
+        raise InstallError("El contexto no es 131072.")
+    asset(cfg.get("exe", ""), term)
+    if "--expert-profile" in args:
+        profile = value(args, "--expert-profile")
+        if not Path(profile).is_absolute() or not regular_path(profile).resolve().is_relative_to(term.resolve()):
+            raise InstallError("El perfil de expertos pertenece a otra instalacion.")
+    pack = asset(value(args, "--pack"), data, directory=True)
+    same(pack, data / "packs/iq3_xxs", "El pack pertenece a otro perfil.")
+    for name in ("dense.bin", "index.txt", "native_experts.txt"):
+        asset(pack / name, data)
+    tokenizer_files(cfg, data, pack / "tokenizer")
     mtp = asset(value(args, "--mtp"), data, directory=True)
-    if mtp.resolve() != (data / "mtp/rt").resolve():
-        raise InstallError("La capa MTP pertenece a otra instalacion.")
+    same(mtp, data / "mtp/rt", "La capa MTP pertenece a otra instalacion.")
     asset(mtp / "experts.bin", data)
     # Reuse the installer's header/tensor-directory check, not a multi-GB rehash.
-    spec = importlib.util.spec_from_file_location("strata_bootstrap_verifier", fork / "setup.py")
+    spec = importlib.util.spec_from_file_location("strata_bootstrap_verifier", term / "setup.py")
     setup = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(setup)
     if Path(value(args, "--native")).resolve() == Path(value(args, "--ple-gguf")).resolve():
@@ -242,69 +286,133 @@ def verify(data, fork):
     return cfg
 
 
-def prepare(data, fork, runner=native, verifier=verify):
-    data, fork = paths(data, fork)
-    state = regular_path(data / ".install-state")
-    state.mkdir(exist_ok=True)
-    head, changed, tracked = source_status(fork)
-    if (state / "pending.json").exists():
-        recover_pending(data, fork, state, head)
-        head, changed, tracked = source_status(fork)
-    receipt_path = state / "installed.json"
-    receipt = json_read(receipt_path, {})
-    check = runner([sys.executable, str(fork / "setup.py"), "--bootstrap-check", "--data-dir", str(data)],
-                   fork, state, "hardware", capture=True)
+def verify_compact(data, fork):
+    cfg, args, _ = profile_config(data, fork, "Compact", require_host=False)
+    if cfg.get("exe") != COMPONENT_EXE:
+        raise InstallError("La configuracion Compact no usa el engine strata-q4-lite.")
+    if value(args, "--max-ctx") != str(CONTEXT):
+        raise InstallError("El contexto no es 131072.")
+    models = data / "models/qwen4-35b-a3b"
+    same(asset(value(args, "--model"), data), models / "Qwen4-35B-A3B-Compact.strata", "El modelo pertenece a otro perfil.")
+    ple = asset(value(args, "--ple-gguf"), data).resolve()
+    if ple not in {(models / name).resolve() for name in ("Qwen4-35B-A3B-PLE-Q8_0.gguf", "Qwen4-35B-A3B-PLE-Q4.gguf")}:
+        raise InstallError("La tabla PLE pertenece a otra instalacion.")
+    tokenizer_files(cfg, data, data / "packs/qwen4-35b-a3b-compact/tokenizer")
+    if "qwen4_mtp" in cfg and cfg["qwen4_mtp"] is not None:
+        if not isinstance(cfg["qwen4_mtp"], str):
+            raise InstallError("La capa MTP no es valida.")
+        same(asset(cfg["qwen4_mtp"], data), models / "Qwen4-35B-A3B-MTP.strata", "La capa MTP pertenece a otra instalacion.")
+    return cfg
+
+
+def verify(data, fork, model="IQ3_XXS"):
+    """Structural verification only: no inference or model process is launched."""
+    return {"IQ3_XXS": verify_iq3, "Compact": verify_compact}[model](data, fork)
+
+
+def diagnose(data, fork, state, model, runner):
+    """Run the read-only fork diagnostic; None when the profile may be installed, else its errors."""
+    term = terminal(fork)
+    check = runner([sys.executable, str(term / "setup.py"), "--bootstrap-check", "--data-dir", str(data),
+                    "--bootstrap-model", model], term, state, "hardware-" + model.lower(), capture=True)
     try:
         report = json.loads(check.stdout)
     except (ValueError, TypeError) as error:
         raise InstallError("El fork no entrega un diagnostico bootstrap valido; consulta .install-state.") from error
     if not isinstance(report, dict):
         raise InstallError("El diagnostico bootstrap no es un objeto valido.")
-    if type(report.get("protocol")) is not int or report["protocol"] != 1:
+    if type(report.get("protocol")) is not int or report["protocol"] != PROTOCOL:
         raise InstallError("El protocolo del fork no es compatible con este instalador; no se instalo el modelo.")
     if report.get("transactional_config") is not True:
         raise InstallError("El fork no ofrece configuracion recuperable; no se instalo el modelo.")
+    if report.get("model") != model or report.get("context") != CONTEXT or report.get("port") != PORT:
+        raise InstallError("El diagnostico del fork no corresponde al perfil solicitado; no se instalo el modelo.")
     if check.returncode or report.get("ok") is not True:
         errors = report.get("errors", [])
-        detail = "; ".join(errors) if isinstance(errors, list) and all(isinstance(e, str) for e in errors) else "Diagnostico incompatible."
-        raise InstallError("Este equipo no supera la comprobacion segura: " + detail)
+        return errors if isinstance(errors, list) and errors and all(isinstance(e, str) for e in errors) else ["Diagnostico incompatible."]
+    return None
+
+
+def owned_files(receipt, head):
+    """Generated-file hashes this installer owns, or None when the receipt is from another version/commit."""
+    owned = receipt.get("generated")
+    if receipt.get("protocol") != PROTOCOL or receipt.get("fork_commit") != head or not isinstance(owned, dict):
+        return None
+    return owned
+
+
+def install_profile(data, fork, state, model, source, runner, verifier):
+    head, changed, tracked = source
     try:
-        verifier(data, fork)
-        return {"status": "reused", "message": "La instalacion existente ya es valida. No se reinstalo."}
+        verifier(data, fork, model)
+        return "reused"
     except InstallError:
         pass
-    existing = [name for name in GENERATED if (fork / name).is_file()]
-    if receipt:
-        owned = receipt.get("generated", {})
-        customized = receipt.get("fork_commit") != head or not isinstance(owned, dict) or any(owned.get(name) != digest(fork / name) for name in existing)
-    else:
-        customized = any(name in changed or name not in tracked for name in existing)
-    if customized:
+    term, files = terminal(fork), PROFILES[model]["files"]
+    receipt_path = state / "installed.json"
+    receipt = json_read(receipt_path, {})
+    owned = owned_files(receipt, head)
+    # A file may be replaced only if this installer's receipt owns its exact bytes, or Git proves it is the
+    # unchanged tracked template. Anything else (ignored/untracked or edited) is a personalization.
+    def replaceable(name):
+        if owned is not None and owned.get(name) == digest(term / name):
+            return True
+        return name in tracked and name not in changed
+    if not all(replaceable(name) for name in files if (term / name).is_file()):
         raise InstallError("Hay configuracion local personalizada. No se sobrescribio; revisala antes de reinstalar.")
-    before = {name: (fork / name).read_bytes() if (fork / name).is_file() else None for name in GENERATED}
+    before = {name: (term / name).read_bytes() if (term / name).is_file() else None for name in GENERATED}
     backup = state / ("config-backup-" + uuid.uuid4().hex)
     backup.mkdir()
     for name, content in before.items():
         if content is not None:
             (backup / name).write_bytes(content)
     journal = state / "pending.json"
-    atomic_bytes(journal, encoded({"protocol": 1, "fork_commit": head,
+    atomic_bytes(journal, encoded({"protocol": PROTOCOL, "fork_commit": head, "model": model,
                                   "fork_dir": str(fork.resolve()), "data_dir": str(data.resolve()),
                                   "backup": backup.name, "before": {name: hashlib.sha256(content).hexdigest() if content is not None else None for name, content in before.items()},
                                   "expected": {}}))
     try:
-        result = runner([sys.executable, str(fork / "setup.py"), "--bootstrap-install", "--data-dir", str(data)],
-                        fork, state, "setup")
+        result = runner([sys.executable, str(term / "setup.py"), "--bootstrap-install", "--data-dir", str(data),
+                         "--bootstrap-model", model], term, state, "setup-" + model.lower())
         if result.returncode:
-            raise InstallError("El instalador fallo. Repite el mismo comando para reanudar; consulta .install-state/setup.stderr.log.")
-        verifier(data, fork)
-        atomic_bytes(receipt_path, encoded({"protocol": 1, "fork_commit": head, "transaction": backup.name,
-                                            "generated": {name: digest(fork / name) for name in GENERATED}}))
+            raise InstallError(f"El instalador de {PROFILES[model]['label']} fallo. Repite el mismo comando para reanudar; consulta .install-state/setup-{model.lower()}.stderr.log.")
+        verifier(data, fork, model)
+        # Keep ownership of the other profile only when this installer recorded it for this commit.
+        generated = {name: owned_hash for name, owned_hash in (owned or {}).items() if name in GENERATED and name not in files}
+        generated.update({name: digest(term / name) for name in files})
+        atomic_bytes(receipt_path, encoded({"protocol": PROTOCOL, "fork_commit": head, "transaction": backup.name,
+                                            "generated": generated}))
         journal.unlink()
     except BaseException:
         recover_pending(data, fork, state, head)
         raise
-    return {"status": "installed", "message": "Strata instalado y configurado. El modelo NO se inicio."}
+    return "installed"
+
+
+def prepare(data, fork, runner=native, verifier=verify):
+    """Check each profile; install every one that passes; fail only if none passes."""
+    data, fork = paths(data, fork)
+    state = regular_path(data / ".install-state")
+    state.mkdir(exist_ok=True)
+    source = source_status(fork)
+    if (state / "pending.json").exists():
+        recover_pending(data, fork, state, source[0])
+        source = source_status(fork)
+    results, skipped = {}, {}
+    for model in ORDER:
+        errors = diagnose(data, fork, state, model, runner)
+        if errors is not None:
+            skipped[model] = errors
+            continue
+        results[model] = install_profile(data, fork, state, model, source, runner, verifier)
+    if not results:
+        detail = " | ".join(f"{PROFILES[model]['label']}: " + "; ".join(errors) for model, errors in skipped.items())
+        raise InstallError("Este equipo no supera la comprobacion segura de ningun perfil: " + detail)
+    words = {"installed": "instalado y configurado", "reused": "ya era valido; no se reinstalo"}
+    parts = [f"{PROFILES[model]['label']}: {words[status]}." for model, status in results.items()]
+    parts += [f"{PROFILES[model]['label']}: omitido ({'; '.join(errors)})." for model, errors in skipped.items()]
+    return {"status": "installed" if "installed" in results.values() else "reused",
+            "message": " ".join(parts) + " El modelo NO se inicio.", "profiles": results, "skipped": skipped}
 
 
 def object_at(parent, key):
@@ -342,32 +450,34 @@ def gentle(data, agent):
     if not inserted:
         updated_entries.append(extension)
     settings["extensions"] = updated_entries
-    override = object_at(object_at(object_at(settings, "compaction"), "modelOverrides"), REF)
-    override["reserveTokens"] = 32768
-    object_at(settings, "modelThinkingLevels")[REF] = "high"
+    for ref in REFS:
+        override = object_at(object_at(object_at(settings, "compaction"), "modelOverrides"), ref)
+        override["reserveTokens"] = 32768
+        object_at(settings, "modelThinkingLevels")[ref] = "high"
     provider = object_at(object_at(models, "providers"), "strata")
     # Do not silently replace an existing private/remote provider or authentication.
-    if provider.get("baseUrl") not in (None, "http://127.0.0.1:38181/v1"):
+    if provider.get("baseUrl") not in (None, BASE_URL):
         raise InstallError("Ya existe un proveedor strata con otra URL; no se reemplazo.")
     if provider.get("apiKey") not in (None, "", "strata-local") or provider.get("headers"):
         raise InstallError("El proveedor strata tiene autenticacion personalizada; no se reemplazo.")
     if provider.get("api") not in (None, "openai-completions"):
         raise InstallError("El proveedor strata usa otra API; no se reemplazo.")
-    provider.update(baseUrl="http://127.0.0.1:38181/v1", api="openai-completions", apiKey="strata-local")
+    provider.update(baseUrl=BASE_URL, api="openai-completions", apiKey="strata-local")
     model_list = provider.setdefault("models", [])
     if not isinstance(model_list, list) or not all(isinstance(m, dict) for m in model_list):
         raise InstallError("La lista de modelos no es valida; no se cambiaron ajustes.")
-    matches = [m for m in model_list if m.get("id") == MODEL]
-    if len(matches) > 1:
-        raise InstallError("Hay entradas duplicadas del modelo; no se cambiaron ajustes.")
-    model = matches[0] if matches else {}
-    if model.get("headers") or model.get("apiKey") or model.get("baseUrl") not in (None, "http://127.0.0.1:38181/v1") or model.get("api") not in (None, "openai-completions"):
-        raise InstallError("El modelo tiene transporte/autenticacion personalizada; no se reemplazo.")
-    model.update(id=MODEL, name="qwen3.8-flash-strata", reasoning=True, input=["text"],
-                 contextWindow=131072, maxTokens=8192,
-                 cost={"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0})
-    if not matches:
-        model_list.append(model)
+    for profile in (PROFILES[name] for name in ORDER):
+        matches = [m for m in model_list if m.get("id") == profile["model"]]
+        if len(matches) > 1:
+            raise InstallError("Hay entradas duplicadas del modelo; no se cambiaron ajustes.")
+        model = matches[0] if matches else {}
+        if model.get("headers") or model.get("apiKey") or model.get("baseUrl") not in (None, BASE_URL) or model.get("api") not in (None, "openai-completions"):
+            raise InstallError("El modelo tiene transporte/autenticacion personalizada; no se reemplazo.")
+        model.update(id=profile["model"], name=profile["name"], reasoning=True, input=["text"],
+                     contextWindow=CONTEXT, maxTokens=8192,
+                     cost={"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0})
+        if not matches:
+            model_list.append(model)
     updated = {settings_path: encoded(settings), models_path: encoded(models)}
     if all(json.loads(originals[p]) == json.loads(updated[p]) for p in updated if originals[p] is not None) and all(originals[p] is not None for p in updated):
         return {"status": "unchanged", "message": "Gentle Shell ya estaba configurado."}
@@ -395,7 +505,7 @@ def gentle(data, agent):
                 else:
                     atomic_bytes(path, originals[path])
         raise
-    return {"status": "configured", "message": "Gentle Shell configurado. Usa /reload o una sesion nueva.", "backup": str(backup)}
+    return {"status": "configured", "message": "Gentle Shell configurado (Qwen3.8 IQ3_XXS y Qwen4 Compact). Usa /reload o una sesion nueva.", "backup": str(backup)}
 
 
 def main():
