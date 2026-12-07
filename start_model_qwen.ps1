@@ -1,8 +1,11 @@
 # Default context: 131072 tokens (128K).
-# Starts the API/model through run-iq3_xxs.bat without opening a browser.
-# Run: powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_model_qwen.ps1
+# Starts the API/model through the model's run-*.bat without opening a browser.
+# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, default), qwen4-balanced (quality) or qwen4-compact (speed).
+# Run: powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_model_qwen.ps1 -Model qwen4-balanced
 [CmdletBinding()]
-param([string]$StrataRoot, [Parameter(DontShow=$true)][switch]$FunctionsOnly)
+param([string]$StrataRoot,
+      [ValidateSet('qwen38', 'qwen4-balanced', 'qwen4-compact')][string]$Model = 'qwen38',
+      [Parameter(DontShow=$true)][switch]$FunctionsOnly)
 $ErrorActionPreference = 'Stop'
 if (-not $StrataRoot) { $StrataRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'Strata' }
 # Embedded support: this script needs no other PowerShell file.
@@ -148,16 +151,35 @@ function ConvertTo-StrataCmdPath {
     return '"' + $Path + '"'
 }
 
+function Resolve-StrataModelProfile {
+    # Strata 0.2.x keeps its configs, start scripts and .venv in <Strata>\terminal; older checkouts in <Strata>.
+    param([string]$StrataRoot, [string]$Model)
+    $install = Join-Path $StrataRoot 'terminal'
+    if (-not (Test-Path -LiteralPath (Join-Path $install 'serve\server.py'))) { $install = $StrataRoot }
+    $profiles = @{
+        'qwen38'         = @('Qwen3.8 IQ3_XXS', 'iq3_xxs')
+        'qwen4-balanced' = @('Qwen4 Balanced', 'qwen4-35b-a3b-balanced')
+        'qwen4-compact'  = @('Qwen4 Compact', 'qwen4-35b-a3b-compact')
+    }
+    $label, $stem = $profiles[$Model]
+    return [pscustomobject]@{
+        Root = $install; Label = $label
+        Batch = (Join-Path $install ('run-' + $stem + '.bat'))
+        Config = (Join-Path $install ('strata-' + $stem + '.json'))
+        Python = (Join-Path $install '.venv\Scripts\python.exe')
+    }
+}
+
 function Invoke-StrataOwnedServer {
     param([string]$Command, [string]$WorkingDirectory, [int]$Port, [string]$LogPath,
-          [switch]$OpenBrowser, [int]$StartupTimeoutSeconds = 900)
+          [switch]$OpenBrowser, [int]$StartupTimeoutSeconds = 900, [string]$Label = 'IQ3_XXS')
     $cmdPath = ConvertTo-StrataCmdPath -Path $env:ComSpec
     $quotedLog = ConvertTo-StrataCmdPath -Path $LogPath
     $commandLine = "$cmdPath /d /s /c `"$Command > $quotedLog 2>&1`""
     $owned = $null
     try {
         $owned = [StrataLauncher.OwnedProcess]::new($commandLine, $WorkingDirectory)
-        Write-Host "Cargando IQ3_XXS. URL: http://127.0.0.1:$Port"
+        Write-Host "Cargando $Label. URL: http://127.0.0.1:$Port"
         Write-Host "Registro: $LogPath"
         Write-Host 'Ctrl+C o cerrar esta consola detiene este servidor y su modelo.'
         $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
@@ -204,16 +226,19 @@ function Set-StrataDefaultContext {
 }
 
 if ($FunctionsOnly) { return }
-$batch = Join-Path $StrataRoot 'run-iq3_xxs.bat'
-if (-not (Test-Path -LiteralPath $batch)) { throw "No se encontro $batch" }
-$modelConfig = Get-Content -LiteralPath (Join-Path $StrataRoot 'strata-iq3_xxs.json') -Raw | ConvertFrom-Json
+$modelProfile = Resolve-StrataModelProfile -StrataRoot $StrataRoot -Model $Model
+$batch = $modelProfile.Batch
+foreach ($file in @($batch, $modelProfile.Config)) {
+    if (-not (Test-Path -LiteralPath $file)) { throw "No se encontro $file" }
+}
+$modelConfig = Get-Content -LiteralPath $modelProfile.Config -Raw | ConvertFrom-Json
 $modelPort = if ($modelConfig.PSObject.Properties['port']) { [int]$modelConfig.port } else { 8080 }
 if (-not (Test-StrataPortAvailable -Port $modelPort)) {
     throw 'El puerto configurado ya esta ocupado. Este script no detiene servidores ajenos. Para abrir Strata existente, usa start_web_strata.ps1.'
 }
-Set-StrataDefaultContext -ConfigPath (Join-Path $StrataRoot 'strata-iq3_xxs.json')
+Set-StrataDefaultContext -ConfigPath $modelProfile.Config
 $logDirectory = Join-Path $PSScriptRoot 'logs'
 New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
 $log = Join-Path $logDirectory ('model-' + $modelPort + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
 $command = ConvertTo-StrataCmdPath -Path $batch
-Invoke-StrataOwnedServer -Command $command -WorkingDirectory $StrataRoot -Port $modelPort -LogPath $log
+Invoke-StrataOwnedServer -Command $command -WorkingDirectory $modelProfile.Root -Port $modelPort -LogPath $log -Label $modelProfile.Label

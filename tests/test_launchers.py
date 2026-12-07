@@ -19,11 +19,13 @@ def quote(path):
 
 
 @contextmanager
-def mock_api(service="strata", context=131072):
+def mock_api(service="strata", context=131072, model=None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            body = json.dumps(dict(status="ok", service=service, loaded=True,
-                                   max_context=context)).encode()
+            health = dict(status="ok", service=service, loaded=True, max_context=context)
+            if model is not None:
+                health["model"] = model
+            body = json.dumps(health).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -159,6 +161,69 @@ class LauncherTests(unittest.TestCase):
             self.rejected(self.invoke("-NoBrowser"),
                           "Strata ya esta activo con otro contexto. Cierra la consola que lo inicio y vuelve "
                           "a ejecutar este script para iniciar con 131072 tokens.")
+
+
+    # ---- model selection (-Model) and the 0.2.x terminal\ layout
+
+    def terminal_layout(self, port, stem, model_name):
+        """A 0.2.x checkout: configs, start scripts and .venv live in Strata\\terminal."""
+        terminal = self.root / "terminal"
+        (terminal / "serve").mkdir(parents=True)
+        (terminal / "serve/server.py").touch()
+        python = terminal / ".venv/Scripts/python.exe"
+        python.parent.mkdir(parents=True)
+        python.touch()
+        (terminal / f"run-{stem}.bat").write_text("@exit /b 97\n")
+        config = terminal / f"strata-{stem}.json"
+        config.write_text(json.dumps(dict(port=port, model_name=model_name, args=["--max-context", "131072"])))
+        return config
+
+    def test_unknown_model_is_rejected_before_anything_runs(self):
+        self.configure(38181)
+        result = self.invoke("-NoBrowser", "-Model qwen4-ultra")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("qwen4-ultra", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.unchanged()
+
+    def test_web_reuses_the_selected_model_from_the_terminal_layout(self):
+        with mock_api(model="qwen4-35b-a3b-balanced") as port:
+            config = self.terminal_layout(port, "qwen4-35b-a3b-balanced", "qwen4-35b-a3b-balanced")
+            before = config.read_bytes()
+            result = self.invoke("-NoBrowser", "-Model qwen4-balanced")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"Strata ya esta activo: http://127.0.0.1:{port}", result.stdout)
+            self.assertEqual(config.read_bytes(), before)
+
+    def test_web_does_not_reuse_a_different_running_model(self):
+        with mock_api(model="qwen3.8-flash-next-iq3_xxs") as port:
+            config = self.terminal_layout(port, "qwen4-35b-a3b-compact", "qwen4-35b-a3b-compact")
+            before = config.read_bytes()
+            result = self.invoke("-NoBrowser", "-Model qwen4-compact")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual(result.stderr.strip(),
+                             "Strata ya esta activo con otro modelo (qwen3.8-flash-next-iq3_xxs). Cierra la consola "
+                             "que lo inicio y vuelve a ejecutar este script con -Model qwen4-compact.")
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(config.read_bytes(), before)
+
+    def test_main_uses_the_terminal_layout_of_the_selected_model(self):
+        with mock_api() as port:
+            config = self.terminal_layout(port, "qwen4-35b-a3b-balanced", "qwen4-35b-a3b-balanced")
+            before = config.read_bytes()
+            result = self.invoke("-Model qwen4-balanced", main=True)
+            # The port comes from terminal\strata-qwen4-35b-a3b-balanced.json: the mock owns it, so it is refused.
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(result.stderr.strip(),
+                             "El puerto configurado ya esta ocupado. Este script no detiene servidores ajenos. "
+                             "Para abrir Strata existente, usa start_web_strata.ps1.")
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(config.read_bytes(), before)
+
+    def test_main_reports_a_missing_model_install(self):
+        self.configure(38181)
+        expected = self.root / "run-qwen4-35b-a3b-compact.bat"
+        self.rejected(self.invoke("-Model qwen4-compact", main=True), f"No se encontro {expected}")
 
 
 if __name__ == "__main__":
