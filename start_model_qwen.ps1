@@ -212,8 +212,10 @@ function Invoke-StrataOwnedServer {
 function Set-StrataDefaultContext {
     param([string]$ConfigPath)
     $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+    # Qwen3.8 (strata.exe) reads --max-context; the Qwen4 q4-lite engine reads --max-ctx.
     $index = [Array]::IndexOf([object[]]$config.args, '--max-context')
-    if ($index -lt 0) { throw "Falta --max-context en $ConfigPath" }
+    if ($index -lt 0) { $index = [Array]::IndexOf([object[]]$config.args, '--max-ctx') }
+    if ($index -lt 0) { throw "Falta --max-context o --max-ctx en $ConfigPath" }
     if ([string]$config.args[$index + 1] -ne '131072') {
         $backup = $ConfigPath + '.before-launcher-128k.bak'
         if (-not (Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $ConfigPath -Destination $backup }

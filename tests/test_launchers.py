@@ -223,6 +223,38 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(result.stdout, "")
             self.assertEqual(config.read_bytes(), before)
 
+    def compact_config(self, ctx):
+        """The arguments a real Qwen4 Compact config carries: the q4-lite engine reads --max-ctx."""
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        config = self.terminal_layout(port, "qwen4-35b-a3b-compact", "qwen4-35b-a3b-compact")
+        data = json.loads(config.read_text())
+        data.update(exe="component:strata-q4-lite/strata-q4-lite",
+                    args=["--model", "Compact.strata", "--max-ctx", ctx, "--kv", "int8"])
+        config.write_text(json.dumps(data))
+        return config
+
+    def test_compact_cold_start_reaches_the_server_for_both_launchers(self):
+        for main in (True, False):
+            for ctx in ("131072", "65536"):
+                with self.subTest(main=main, ctx=ctx):
+                    shutil.rmtree(self.root / "terminal", ignore_errors=True)
+                    config = self.compact_config(ctx)
+                    before = json.loads(config.read_text())
+                    result = self.invoke("-NoBrowser" if not main else "", "-Model qwen4-compact",
+                                         main=main, sibling_layout=True)
+                    # The fake start script exits at once: reaching it proves the context step passed.
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertNotIn("Falta --max-context", result.stderr)
+                    self.assertTrue(result.stderr.startswith("El servidor termino antes de lo esperado."),
+                                    result.stderr)
+                    self.assertIn("Cargando Qwen4 Compact.", result.stdout)
+                    before["args"][3] = "131072"
+                    self.assertEqual(json.loads(config.read_text()), before)
+                    backup = Path(str(config) + ".before-launcher-128k.bak")
+                    self.assertEqual(backup.exists(), ctx != "131072")
+
     def test_main_reports_a_missing_model_install(self):
         self.configure(38181)
         expected = self.root / "run-qwen4-35b-a3b-compact.bat"
