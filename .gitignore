@@ -19,6 +19,7 @@
 !/odd/tasks/strata-compaction.md
 !/odd/tasks/strata-compaction-reload.md
 !/odd/tasks/strata-dedicated-port.md
+!/odd/tasks/qwen4-upgrade.md
 
 # Private configuration and key material, even inside allowed directories.
 .env

@@ -124,8 +124,18 @@ test('large history, split prefix, tool result and prior summary reach core with
   assert.equal(result.compaction.usage.totalTokens, usage.totalTokens * h.calls.length);
 });
 
+test('the Qwen4 Balanced and Compact models get the same bounded compaction', async () => {
+  for (const id of ['qwen4-35b-a3b-balanced', 'qwen4-35b-a3b-compact']) {
+    const h = harness(); h.ctx.model.id = id;
+    const result = await h.run();
+    assert.ok(result?.compaction, id);
+    assert.ok(h.calls.length > 0, id);
+  }
+});
+
 test('unrelated providers and model IDs are strict no-ops, even without preparation or registry', async () => {
   for (const model of [undefined, { provider: 'other', id: 'qwen3.8-flash-next-iq3_xxs' },
+    { provider: 'other', id: 'qwen4-35b-a3b-balanced' }, { provider: 'strata', id: 'qwen4-35b-a3b-ultra' },
     { provider: 'strata', id: 'different' }]) {
     const h = harness(); h.ctx.model = model;
     delete h.event.preparation; delete h.ctx.modelRegistry;
