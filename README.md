@@ -35,6 +35,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start_model_qwen.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start_web_strata.ps1
 ```
 
+Sin escribir comandos: haz doble clic en **`Iniciar-Strata.bat`**, o clic derecho sobre
+`start_model_qwen.ps1` → **Ejecutar con PowerShell**. Aparece una ventana para elegir
+**Qwen3.8 IQ3_XXS** (calidad) o **Qwen4 Compact** (velocidad); *Cancelar* no inicia nada.
+Desde una terminal, `-Model qwen38` o `-Model qwen4-compact` eligen sin ventana; sin `-Model`
+se inicia Qwen3.8, como antes.
+
 Mantén abierta la consola que cargó el modelo. Los lanzadores no matan procesos ajenos.
 
 ## Datos y respaldo

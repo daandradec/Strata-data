@@ -2,9 +2,11 @@
 # Starts the API/model through the model's run-*.bat without opening a browser.
 # -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, quality, default) or qwen4-compact (Qwen4 Compact, speed).
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_model_qwen.ps1 -Model qwen4-compact
+# Right click > Run with PowerShell, Iniciar-Strata.bat or -Choose show a window to pick the model instead.
 [CmdletBinding()]
 param([string]$StrataRoot,
       [ValidateSet('qwen38', 'qwen4-compact')][string]$Model = 'qwen38',
+      [switch]$Choose,
       [Parameter(DontShow=$true)][switch]$FunctionsOnly)
 $ErrorActionPreference = 'Stop'
 if (-not $StrataRoot) { $StrataRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'Strata' }
@@ -226,7 +228,67 @@ function Set-StrataDefaultContext {
     }
 }
 
+function Test-StrataPickerLaunch {
+    # True only for Explorer's "Run with PowerShell": started by explorer, with this script on the command line.
+    # A shell opened from Start also has explorer as parent, but its command line names no script.
+    param([string]$CommandLine, [string]$ParentName, [string]$ScriptPath, [switch]$ModelGiven)
+    if ($ModelGiven -or $ParentName -ne 'explorer' -or -not $ScriptPath) { return $false }
+    return $CommandLine.IndexOf($ScriptPath, [StringComparison]::OrdinalIgnoreCase) -ge 0
+}
+
+function Show-StrataModelPicker {
+    # Returns 'qwen38', 'qwen4-compact', or $null when the window is closed or cancelled.
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    [System.Windows.Forms.Application]::EnableVisualStyles()
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = 'Strata'; $form.StartPosition = 'CenterScreen'; $form.TopMost = $true
+    $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $false
+    $form.ClientSize = New-Object System.Drawing.Size(380, 190)
+    $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    $label = New-Object System.Windows.Forms.Label
+    $label.Text = 'Que modelo quieres levantar?'; $label.AutoSize = $true
+    $label.Location = New-Object System.Drawing.Point(20, 18); $form.Controls.Add($label)
+    $buttons = @(
+        @('Qwen3.8 IQ3_XXS - calidad', [System.Windows.Forms.DialogResult]::Yes, 50),
+        @('Qwen4 Compact - velocidad', [System.Windows.Forms.DialogResult]::No, 95),
+        @('Cancelar', [System.Windows.Forms.DialogResult]::Cancel, 145))
+    foreach ($spec in $buttons) {
+        $button = New-Object System.Windows.Forms.Button
+        $button.Text = $spec[0]; $button.DialogResult = $spec[1]
+        $width = if ($spec[1] -eq [System.Windows.Forms.DialogResult]::Cancel) { 110 } else { 340 }
+        $left = if ($width -eq 110) { 250 } else { 20 }
+        $button.Size = New-Object System.Drawing.Size($width, 36)
+        $button.Location = New-Object System.Drawing.Point($left, $spec[2])
+        $form.Controls.Add($button)
+        if ($spec[1] -eq [System.Windows.Forms.DialogResult]::Yes) { $form.AcceptButton = $button }
+        if ($spec[1] -eq [System.Windows.Forms.DialogResult]::Cancel) { $form.CancelButton = $button }
+    }
+    try { $answer = $form.ShowDialog() } finally { $form.Dispose() }
+    if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) { return 'qwen38' }
+    if ($answer -eq [System.Windows.Forms.DialogResult]::No) { return 'qwen4-compact' }
+    return $null
+}
+
 if ($FunctionsOnly) { return }
+$picked = $false
+if (-not $PSBoundParameters.ContainsKey('Model')) {
+    $ask = [bool]$Choose
+    if (-not $ask) {
+        $parentId = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+        $parent = Get-Process -Id $parentId -ErrorAction SilentlyContinue
+        $parentName = if ($parent) { $parent.ProcessName } else { '' }
+        $ask = Test-StrataPickerLaunch -CommandLine ([Environment]::CommandLine) -ParentName $parentName -ScriptPath $PSCommandPath
+    }
+    if ($ask) {
+        $choice = Show-StrataModelPicker
+        if (-not $choice) { Write-Host 'Cancelado: no se inicio ningun modelo.'; return }
+        $Model = $choice
+        $picked = $true
+    }
+}
+# Run with PowerShell closes its window at once on an error; keep the message readable first
+# (Iniciar-Strata.bat pauses on its own).
+trap { if ($picked -and -not $Choose) { Write-Host $_ -ForegroundColor Red; [void](Read-Host 'Presiona Enter para cerrar') }; break }
 $modelProfile = Resolve-StrataModelProfile -StrataRoot $StrataRoot -Model $Model
 $batch = $modelProfile.Batch
 foreach ($file in @($batch, $modelProfile.Config)) {

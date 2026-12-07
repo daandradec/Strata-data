@@ -9,6 +9,7 @@
 !/install/
 !/start_model_qwen.ps1
 !/start_web_strata.ps1
+!/Iniciar-Strata.bat
 !/extensions/
 /extensions/*
 !/extensions/strata-compaction/

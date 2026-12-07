@@ -259,6 +259,45 @@ class LauncherTests(unittest.TestCase):
                     backup = Path(str(config) + ".before-launcher-128k.bak")
                     self.assertEqual(backup.exists(), ctx != "131072")
 
+    def test_picker_only_for_right_click_run_with_powershell(self):
+        script = ROOT / "start_model_qwen.ps1"
+        menu = ("powershell.exe -Command \"if((Get-ExecutionPolicy ) -ne 'AllSigned') "
+                "{ Set-ExecutionPolicy -Scope Process Bypass }; & '" + str(script).upper() + "'\"")
+        win11 = '"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" "-file" " ' + str(script) + ' "'
+        cases = [(menu, "explorer", False, "True"),         # right click > Run with PowerShell
+                 (win11, "explorer", False, "True"),        # the same verb as registered on Windows 11
+                 (menu, "explorer", True, "False"),          # -Model given: never ask
+                 ("powershell.exe", "explorer", False, "False"),  # typed in a shell opened from Start
+                 (menu, "python", False, "False"),           # another program (tests, scripts)
+                 ("powershell.exe -File other.ps1", "explorer", False, "False")]
+        for line, parent, bound, expected in cases:
+            with self.subTest(line=line, parent=parent, bound=bound):
+                code = (". " + quote(script) + " -FunctionsOnly; Test-StrataPickerLaunch -CommandLine "
+                        + quote(line) + " -ParentName " + parent + " -ScriptPath " + quote(script)
+                        + " -ModelGiven:$" + str(bound).lower())
+                result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                         "Bypass", "-Command", code], capture_output=True, text=True,
+                                        timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+                self.assertEqual((result.returncode, result.stdout.strip(), result.stderr), (0, expected, ""))
+
+    def test_main_without_model_from_a_program_starts_qwen38_without_asking(self):
+        self.configure(38181)
+        # No -Model and not launched from Explorer: the old default applies and no window is shown.
+        expected = self.root / "run-iq3_xxs.bat"
+        self.assertTrue(expected.exists())
+        with mock_api() as port:
+            self.configure(port)
+            result = self.invoke("", main=True)
+            self.assertEqual(result.stderr.strip(),
+                             "El puerto configurado ya esta ocupado. Este script no detiene servidores ajenos. "
+                             "Para abrir Strata existente, usa start_web_strata.ps1.")
+            self.unchanged()
+
+    def test_double_click_wrapper_asks_for_the_model(self):
+        wrapper = (ROOT / "Iniciar-Strata.bat").read_bytes()
+        self.assertEqual(wrapper.count(bytes([10])), wrapper.count(bytes([13, 10])))  # cmd.exe needs CRLF
+        self.assertIn(b'-STA -File "%~dp0start_model_qwen.ps1" -Choose', wrapper)
+
     def test_main_reports_a_missing_model_install(self):
         self.configure(38181)
         expected = self.root / "run-qwen4-35b-a3b-compact.bat"

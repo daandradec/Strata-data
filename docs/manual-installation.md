@@ -13,7 +13,8 @@ instalador de Strata.** Puede convivir con los datos descargados en la misma car
 
 | Ruta | Contenido |
 | --- | --- |
-| `start_model_qwen.ps1` | Arranque manual del modelo/API, sin abrir navegador. |
+| `start_model_qwen.ps1` | Arranque manual del modelo/API, sin abrir navegador. Con clic derecho → Ejecutar con PowerShell, o `-Choose`, pregunta el modelo en una ventana. |
+| `Iniciar-Strata.bat` | Doble clic: abre la ventana para elegir el modelo y lo inicia. |
 | `start_web_strata.ps1` | Abre/reutiliza Strata o inicia un servidor propio; incluye el rango de puerto alto. |
 | `extensions/strata-compaction/` | Compactación acotada para Qwen Strata, pruebas y fragmento de ajustes. |
 | `odd/tasks/` | Las tres notas de trabajo expresamente permitidas en `.gitignore`. |
