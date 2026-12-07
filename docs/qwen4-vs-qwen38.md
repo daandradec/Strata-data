@@ -40,3 +40,34 @@ this board's PCIe 4.0 (the card supports 5.0) is the likely difference.
 With WSL/Docker holding about 32 GB, Qwen3.8 kept only 8.67 GiB of its experts in RAM and read the rest from the SSD:
 10.1 tok/s decode and 1,066 tok/s at 16K, against 62.0 and 3,657 with the RAM free. Balanced's PLE Q8 table also
 failed to lock in RAM then (Windows error 1455).
+
+## Qwen4 Compact tuning and UD-Q4_K_XL (2026-12-07)
+
+Measured 2026-12-07 on the same PC (RTX 5070 Ti 16 GB, 64 GB RAM), WSL and Docker stopped, one model at a time, every
+model at 131072 tokens on 127.0.0.1:38181, q4_lite engine 0.1.76 (setup updated it from 0.1.75.1 while installing
+UD-Q4_K_XL; Compact runs on it too). Script: `bench/run3.sh`; results in `bench/run3/`. A first run while the
+UD-Q4_K_XL download was still going (`bench/run3-during-download/`) is not used.
+
+| | Compact, 3 slots (current) | Compact, 2 slots | UD-Q4_K_XL |
+| --- | --- | --- | --- |
+| Chat decode (tok/s) | 142.0 | 154.9 | **157.5** |
+| Agent turn decode (tok/s) | 157.3 | 161.3 | **193.6** |
+| 4K / 16K / 32K prompt (tok/s) | 3,661 / 3,540 / 3,513 | 3,645 / 3,536 / 3,505 | **5,149 / 5,818 / 5,950** |
+| 111K needle prompt (tok/s) | 3,151 | 3,168 | **5,018** |
+| 2 clients at once, total (tok/s) | 83.2 | 81.6 | **118.6** |
+| Chat first token (s) | **0.13** | 0.13 | 0.38 |
+| Checked tasks | 8/11 | 8/11 | **10/11** |
+| 111K needle | pass | pass | pass |
+| VRAM used, loaded | 15.3 GB | 14.9 GB | 14.8 GB |
+| RAM free, loaded | 18.4 GB | 19.8 GB | 7.8 GB |
+| Pictures | not available on Compact | not available | yes, on the CPU |
+| Disk | ~32 GB (with its PLE) | same files | ~63 GB |
+
+- Two slots instead of three gives Compact no measurable gain: the chat decode ranges overlap (135-188 against
+  137-188 tok/s) and the prompt speeds are equal. The current Compact config stays.
+- UD-Q4_K_XL (Unsloth's GGUF, a native build of the `qwen4-35b-a3b` family in setup) is better on every measure but
+  the first token of a short chat and RAM. Its expert cache hit 90.5-93.6 % per answer (server log). It serves one
+  request at a time (the second is queued); 2 clients still get more in total than Compact.
+- Pictures on the CPU: a 320x160 PNG with "STRATA 742" and a red circle was answered in 0.9 s with
+  "STRATA 742, a red circle."
+- Not measured: UD-Q4_K_XL with WSL/Docker running (only 7.8 GB of RAM stays free with it loaded).
