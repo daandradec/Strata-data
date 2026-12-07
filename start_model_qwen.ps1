@@ -1,10 +1,10 @@
 # Default context: 131072 tokens (128K).
 # Starts the API/model through the model's run-*.bat without opening a browser.
-# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, default), qwen4-balanced (quality) or qwen4-compact (speed).
-# Run: powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_model_qwen.ps1 -Model qwen4-balanced
+# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, quality, default) or qwen4-compact (Qwen4 Compact, speed).
+# Run: powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_model_qwen.ps1 -Model qwen4-compact
 [CmdletBinding()]
 param([string]$StrataRoot,
-      [ValidateSet('qwen38', 'qwen4-balanced', 'qwen4-compact')][string]$Model = 'qwen38',
+      [ValidateSet('qwen38', 'qwen4-compact')][string]$Model = 'qwen38',
       [Parameter(DontShow=$true)][switch]$FunctionsOnly)
 $ErrorActionPreference = 'Stop'
 if (-not $StrataRoot) { $StrataRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'Strata' }
@@ -158,7 +158,6 @@ function Resolve-StrataModelProfile {
     if (-not (Test-Path -LiteralPath (Join-Path $install 'serve\server.py'))) { $install = $StrataRoot }
     $profiles = @{
         'qwen38'         = @('Qwen3.8 IQ3_XXS', 'iq3_xxs')
-        'qwen4-balanced' = @('Qwen4 Balanced', 'qwen4-35b-a3b-balanced')
         'qwen4-compact'  = @('Qwen4 Compact', 'qwen4-35b-a3b-compact')
     }
     $label, $stem = $profiles[$Model]

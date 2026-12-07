@@ -4,9 +4,6 @@
       "strata/qwen3.8-flash-next-iq3_xxs": {
         "reserveTokens": 32768
       },
-      "strata/qwen4-35b-a3b-balanced": {
-        "reserveTokens": 32768
-      },
       "strata/qwen4-35b-a3b-compact": {
         "reserveTokens": 32768
       }

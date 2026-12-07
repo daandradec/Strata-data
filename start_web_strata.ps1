@@ -4,10 +4,10 @@
 # PreferredPort defaults to the configured model port. For configured ports above 8099,
 # the implicit maximum follows that port; an explicit MaxPort remains authoritative.
 [CmdletBinding()]
-# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, default), qwen4-balanced (quality) or qwen4-compact (speed).
+# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, quality, default) or qwen4-compact (Qwen4 Compact, speed).
 param(
     [string]$StrataRoot,
-    [ValidateSet('qwen38', 'qwen4-balanced', 'qwen4-compact')][string]$Model = 'qwen38',
+    [ValidateSet('qwen38', 'qwen4-compact')][string]$Model = 'qwen38',
     [ValidateRange(1024, 65535)][int]$PreferredPort = 8080,
     [ValidateRange(1024, 65535)][int]$MaxPort = 8099,
     [switch]$NoBrowser
@@ -164,7 +164,6 @@ function Resolve-StrataModelProfile {
     if (-not (Test-Path -LiteralPath (Join-Path $install 'serve\server.py'))) { $install = $StrataRoot }
     $profiles = @{
         'qwen38'         = @('Qwen3.8 IQ3_XXS', 'iq3_xxs')
-        'qwen4-balanced' = @('Qwen4 Balanced', 'qwen4-35b-a3b-balanced')
         'qwen4-compact'  = @('Qwen4 Compact', 'qwen4-35b-a3b-compact')
     }
     $label, $stem = $profiles[$Model]

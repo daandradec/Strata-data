@@ -178,19 +178,22 @@ class LauncherTests(unittest.TestCase):
         config.write_text(json.dumps(dict(port=port, model_name=model_name, args=["--max-context", "131072"])))
         return config
 
-    def test_unknown_model_is_rejected_before_anything_runs(self):
+    def test_unknown_or_removed_model_is_rejected_before_anything_runs(self):
         self.configure(38181)
-        result = self.invoke("-NoBrowser", "-Model qwen4-ultra")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("qwen4-ultra", result.stderr)
-        self.assertEqual(result.stdout, "")
-        self.unchanged()
+        for model in ("qwen4-ultra", "qwen4-balanced"):
+            for main in (False, True):
+                with self.subTest(model=model, main=main):
+                    result = self.invoke("-NoBrowser" if not main else "", f"-Model {model}", main=main)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(model, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.unchanged()
 
     def test_web_reuses_the_selected_model_from_the_terminal_layout(self):
-        with mock_api(model="qwen4-35b-a3b-balanced") as port:
-            config = self.terminal_layout(port, "qwen4-35b-a3b-balanced", "qwen4-35b-a3b-balanced")
+        with mock_api(model="qwen4-35b-a3b-compact") as port:
+            config = self.terminal_layout(port, "qwen4-35b-a3b-compact", "qwen4-35b-a3b-compact")
             before = config.read_bytes()
-            result = self.invoke("-NoBrowser", "-Model qwen4-balanced")
+            result = self.invoke("-NoBrowser", "-Model qwen4-compact")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f"Strata ya esta activo: http://127.0.0.1:{port}", result.stdout)
             self.assertEqual(config.read_bytes(), before)
@@ -209,10 +212,10 @@ class LauncherTests(unittest.TestCase):
 
     def test_main_uses_the_terminal_layout_of_the_selected_model(self):
         with mock_api() as port:
-            config = self.terminal_layout(port, "qwen4-35b-a3b-balanced", "qwen4-35b-a3b-balanced")
+            config = self.terminal_layout(port, "qwen4-35b-a3b-compact", "qwen4-35b-a3b-compact")
             before = config.read_bytes()
-            result = self.invoke("-Model qwen4-balanced", main=True)
-            # The port comes from terminal\strata-qwen4-35b-a3b-balanced.json: the mock owns it, so it is refused.
+            result = self.invoke("-Model qwen4-compact", main=True)
+            # The port comes from terminal\strata-qwen4-35b-a3b-compact.json: the mock owns it, so it is refused.
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertEqual(result.stderr.strip(),
                              "El puerto configurado ya esta ocupado. Este script no detiene servidores ajenos. "

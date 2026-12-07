@@ -2,7 +2,7 @@ import { summarizeBounded } from './core.ts';
 
 const PROVIDER = 'strata';
 // The Strata models served on 127.0.0.1:38181 with a 131072-token context (one at a time).
-const MODELS = new Set(['qwen3.8-flash-next-iq3_xxs', 'qwen4-35b-a3b-balanced', 'qwen4-35b-a3b-compact']);
+const MODELS = new Set(['qwen3.8-flash-next-iq3_xxs', 'qwen4-35b-a3b-compact']);
 
 function checkAbort(signal) {
   signal?.throwIfAborted();
