@@ -231,6 +231,25 @@ class BootstrapWorkerTests(unittest.TestCase):
         self.assertFalse((self.data / ".install-state/installed.json").exists())
         self.assertFalse((self.data / ".install-state/pending.json").exists())
 
+    def test_failed_iq3_install_is_rolled_back_and_compact_still_installs(self):
+        before = {p: p.read_bytes() for p in self.files[IQ3]}
+        def fail_iq3(command, cwd, state, label, capture=False):
+            result = self.runner(command, cwd, state, label, capture)
+            if "--bootstrap-install" in command and self.model_of(command) == IQ3:
+                result.returncode = 7
+            return result
+        result = self.prepare(runner=fail_iq3)
+        self.assertEqual(result["profiles"], {COMPACT: "installed"})
+        self.assertIn(IQ3, result["skipped"])
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+        self.assertEqual(set(self.receipt()["generated"]), {p.name for p in self.files[COMPACT]})
+        self.assertFalse((self.data / ".install-state/pending.json").exists())
+
+    def test_every_profile_failing_names_the_run_and_each_reason(self):
+        self.hardware = {IQ3: ["RAM IQ3"], COMPACT: ["VRAM Compact"]}
+        with self.assertRaisesRegex(b.InstallError, r"^No se instalo ningun perfil: Qwen3.8 IQ3_XXS: RAM IQ3 \| "):
+            self.prepare()
+
     def test_success_exit_without_assets_is_not_success(self):
         def invalid(*args, **kwargs):
             result = self.runner(*args, **kwargs)
