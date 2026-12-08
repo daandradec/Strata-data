@@ -94,10 +94,10 @@ class BootstrapWorkerTests(unittest.TestCase):
         b.atomic_bytes(journal, b.encoded(record))
         b.atomic_bytes(path, content)
 
-    def pending(self, protocol=2):
+    def pending(self, protocol=2, backup="a"):
         state = self.data / ".install-state"
         state.mkdir(exist_ok=True)
-        backup = state / ("config-backup-" + "a" * 32)
+        backup = state / ("config-backup-" + backup * 32)
         backup.mkdir()
         before = {}
         for path in self.all_files():
@@ -444,6 +444,43 @@ class BootstrapWorkerTests(unittest.TestCase):
         self.assertTrue((state / "pending.json").exists())
         self.assertEqual(self.calls, [])
 
+    def test_recovery_errors_name_the_journal_and_what_to_do(self):
+        # R4-001: a journal another installer revision cannot use must name the exact file and the way out.
+        def unknown_name(record):
+            record["before"]["strata-future-profile.json"] = None
+        def bad_backup(record):
+            record["backup"] = "../elsewhere"
+        def other_version(record):
+            record["protocol"] = 1
+        def modified_backup(record):
+            (self.data / ".install-state" / record["backup"] / self.ccfg.name).write_bytes(b"tampered")
+            self.recorded_write(self.ccfg, b'{"half":"killed"}')
+        def personal_edit(record):
+            self.recorded_write(self.cfg, b'{"generated":"before kill"}')
+            self.cfg.write_bytes(b'{"user":"edited after kill"}')
+        for backup, (change, reason) in zip("abcde", ((other_version, "otra version"), (bad_backup, "no es valido"), (unknown_name, "incompleto"),
+                               (modified_backup, "respaldo fue modificado"), (personal_edit, "cambios personales"))):
+            with self.subTest(reason=reason):
+                for path in self.all_files():
+                    path.write_bytes(b"old template " + path.name.encode())
+                self.calls.clear()
+                journal = self.pending(backup=backup) / "pending.json"
+                record = b.json_read(journal)
+                change(record)
+                # change() may journal writes on disk ("expected"); keep those and apply its other edits.
+                current = b.json_read(journal)
+                current.update({key: item for key, item in record.items() if key != "expected"})
+                b.atomic_bytes(journal, b.encoded(current))
+                before = journal.read_bytes()
+                with self.assertRaises(b.InstallError) as raised:
+                    self.prepare()
+                message = str(raised.exception)
+                self.assertIn(reason, message)
+                self.assertIn(str(journal), message)
+                self.assertIn("Revisa o borra " + str(journal) + " si volviste a una version anterior del instalador", message)
+                self.assertEqual(journal.read_bytes(), before)
+                self.assertEqual(self.calls, [])
+
     def test_user_edit_after_hard_interruption_is_not_discarded(self):
         self.pending()
         self.recorded_write(self.cfg, b'{"generated":"before kill"}')
@@ -574,6 +611,51 @@ class BootstrapWorkerTests(unittest.TestCase):
             del minimal[key]
         self.ucfg.write_text(json.dumps(minimal))
         self.assertEqual(b.verify(self.data, self.fork, UD)["port"], 38181)
+
+    def setup_generated_ud(self, sep, context="262144"):
+        """Exact key set and argument order that the fork's setup writes for UD-Q4_K_XL (no host)."""
+        def p(path):
+            return str(path).replace("\\", "/") if sep == "/" else str(path)
+        self.touch(self.term / ".venv/Scripts/python.exe")
+        models, pack = self.data / "models/qwen4-35b-a3b", self.data / "packs/qwen4-35b-a3b-ud-q4_k_xl"
+        trunk = self.touch(models / "trunk40.gguf")
+        self.touch(models / "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf")
+        self.touch(models / "mmproj-BF16.gguf")
+        self.touch(models / "expert-profile-40x256.bin")
+        self.touch(models / "mtp-rt/experts.bin")
+        for name in ("vocab.json", "merges.txt", "token_type.json"):
+            self.touch(pack / "tokenizer" / name)
+        cfg = {
+            "exe": "component:strata-q4-lite",
+            "args": ["--pack", p(pack), "--native", p(trunk), "--native-dense-gguf", p(trunk),
+                     "--ple-gguf", p(models / "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"),
+                     "--expert-profile", p(models / "expert-profile-40x256.bin"), "--expert-cache", "auto",
+                     "--prefill", "4096", "--vram-reserve-mib", "512", "--kv", "int8", "--vision", "--spec", "2",
+                     "--max-context", context, "--kv-resident", "16384"],
+            "model_name": "qwen4-35b-a3b-ud-q4_k_xl",
+            "port": 38181,
+            "cwd": p(self.term),
+            "tokenizer": p(pack / "tokenizer"),
+            "qwen4_mtp": p(models / "mtp-rt"),
+            "qwen4_mtp_mode": "on",
+            "drafting": "off",
+            "thinking": "on",
+            "vision": {"exe": p(self.base / "LocalAppData/Strata/components/strata-vision/strata-vision.exe"),
+                       "mmproj": p(models / "mmproj-BF16.gguf"), "model": p(trunk), "gpu": False,
+                       "max_tokens": 300, "threads": 12},
+        }
+        self.ucfg.write_text(json.dumps(cfg, indent=2))
+        self.ubatch.write_text('cd /d "' + str(self.term) + '"')
+        return cfg
+
+    def test_verify_ud_accepts_the_config_shape_setup_generates(self):
+        # R3-001: the real generated shape (extra keys/flags, no host, 262144 or the launchers' 131072).
+        for sep in ("/", os.sep):
+            for context in ("262144", "131072"):
+                with self.subTest(sep=sep, context=context):
+                    cfg = self.setup_generated_ud(sep, context)
+                    self.assertNotIn("host", cfg)
+                    self.assertEqual(b.verify(self.data, self.fork, UD), cfg)
 
     def test_verify_ud_rejects_non_loopback_host_and_foreign_shapes(self):
         models = self.data / "models/qwen4-35b-a3b"
@@ -933,10 +1015,11 @@ function Invoke-InstallGit {
             with self.subTest(changed=changed):
                 self.assertEqual(self.powershell(template.format(changed=changed)), expected)
 
-    def test_complete_entry_in_disposable_repo_installs_once_without_real_setup(self):
+    def fake_fork(self):
         # A real temporary Git checkout and private Python exercise the whole PS ->
         # worker -> CLI protocol. The setup implementation itself is deliberately a
         # tiny fake: all assets are bytes in this fixture, never GPU/model packages.
+        # A refuse-<model>.txt file in terminal/ makes that profile's hardware check fail.
         fork = self.base / "Strata"
         terminal = fork / "terminal"
         terminal.mkdir(parents=True)
@@ -955,7 +1038,10 @@ def main():
     data=Path(sys.argv[sys.argv.index('--data-dir')+1])
     model=sys.argv[sys.argv.index('--bootstrap-model')+1] if '--bootstrap-model' in sys.argv else 'IQ3_XXS'
     if '--bootstrap-check' in sys.argv:
-        print(json.dumps(dict(protocol=2,transactional_config=True,ok=True,errors=[],model=model,context=131072,port=38181)));return
+        refused=(root/('refuse-'+model+'.txt')).exists()
+        errors=['synthetic VRAM '+model] if refused else []
+        print(json.dumps(dict(protocol=2,transactional_config=True,ok=not refused,errors=errors,model=model,context=131072,port=38181)))
+        sys.exit(1 if refused else 0)
     assert '--bootstrap-install' in sys.argv
     count=root/('install-calls-'+model+'.txt')
     count.write_text(str(int(count.read_text())+1) if count.exists() else '1')
@@ -1011,31 +1097,59 @@ if __name__=='__main__':main()
         ext = self.data / "extensions/strata-compaction/index.ts"
         ext.parent.mkdir(parents=True)
         ext.write_text("synthetic extension")
-        def run(*extra):
-            result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                                     str(self.data / "install/Instalar-Strata.ps1"), "-SinGentleShell", *extra],
-                                    capture_output=True, text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
-            details = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in self.state.glob("*.log")) if result.returncode else ""
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr + details)
-            self.assertIn("Listo.", result.stdout)
-            return result.stdout
-        def calls():
-            return {model: (terminal / ("install-calls-" + model + ".txt")).read_text() if (terminal / ("install-calls-" + model + ".txt")).exists() else "0"
-                    for model in ("UD-Q4_K_XL", "Compact", "IQ3_XXS")}
+        return terminal
+
+    def run_installer(self, *extra, gentle=("-SinGentleShell",)):
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                                 str(self.data / "install/Instalar-Strata.ps1"), *gentle, *extra],
+                                capture_output=True, text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+        details = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in self.state.glob("*.log")) if result.returncode else ""
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr + details)
+        self.assertIn("Listo.", result.stdout)
+        return result.stdout
+
+    @staticmethod
+    def install_calls(terminal):
+        return {model: (terminal / ("install-calls-" + model + ".txt")).read_text() if (terminal / ("install-calls-" + model + ".txt")).exists() else "0"
+                for model in ("UD-Q4_K_XL", "Compact", "IQ3_XXS")}
+
+    def test_complete_entry_in_disposable_repo_installs_once_without_real_setup(self):
+        terminal = self.fake_fork()
         # Default (no -Modelo): only UD-Q4_K_XL.
-        output = run()
+        output = self.run_installer()
         self.assertIn("-Model qwen4-ud", output)
         self.assertNotIn("-Model qwen38", output)
-        self.assertEqual(calls(), {"UD-Q4_K_XL": "1", "Compact": "0", "IQ3_XXS": "0"})
+        self.assertEqual(self.install_calls(terminal), {"UD-Q4_K_XL": "1", "Compact": "0", "IQ3_XXS": "0"})
         # -Modelo todos twice: the other two install once, UD is reused.
         for attempt in range(2):
-            output = run("-Modelo", "todos")
+            output = self.run_installer("-Modelo", "todos")
             self.assertIn("-Model qwen38", output)
             self.assertIn("-Model qwen4-compact", output)
-        self.assertEqual(calls(), {"UD-Q4_K_XL": "1", "Compact": "1", "IQ3_XXS": "1"})
+        self.assertEqual(self.install_calls(terminal), {"UD-Q4_K_XL": "1", "Compact": "1", "IQ3_XXS": "1"})
         receipt = json.loads((self.state / "installed.json").read_text())
         self.assertEqual(receipt["protocol"], 2)
         self.assertEqual(len(receipt["generated"]), 6)
+
+    def test_partial_todos_registers_only_installed_profiles_in_gentle_shell(self):
+        # R3-002: -Modelo todos with Compact refused by its check; -IntegrarGentleShell into a temporary agent dir.
+        terminal = self.fake_fork()
+        (terminal / "refuse-Compact.txt").write_text("synthetic refusal")
+        agent = self.base / "agent"
+        agent.mkdir()
+        output = self.run_installer("-Modelo", "todos", "-GentleAgentDir", str(agent), gentle=("-IntegrarGentleShell",))
+        self.assertEqual(self.install_calls(terminal), {"UD-Q4_K_XL": "1", "Compact": "0", "IQ3_XXS": "1"})
+        self.assertIn("Qwen4 Compact: omitido (synthetic VRAM Compact)", output)
+        self.assertIn("Gentle Shell configurado (Qwen4 UD-Q4_K_XL y Qwen3.8 IQ3_XXS)", output)
+        listed = [line.strip() for line in output.splitlines() if "start_model_qwen.ps1 -Model" in line]
+        self.assertEqual(listed, ["start_model_qwen.ps1 -Model qwen4-ud       (Qwen4 UD-Q4_K_XL, predeterminado)",
+                                  "start_model_qwen.ps1 -Model qwen38         (Qwen3.8 IQ3_XXS)"])
+        refs = ["strata/qwen4-35b-a3b-ud-q4_k_xl", "strata/qwen3.8-flash-next-iq3_xxs"]
+        models = json.loads((agent / "models.json").read_text(encoding="utf-8"))
+        self.assertEqual([m["id"] for m in models["providers"]["strata"]["models"]], [r.split("/")[1] for r in refs])
+        settings = json.loads((agent / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(settings["modelThinkingLevels"]), refs)
+        self.assertEqual(list(settings["compaction"]["modelOverrides"]), refs)
+        self.assertEqual(settings["extensions"], [str((self.data / "extensions/strata-compaction/index.ts").resolve()).replace("\\", "/")])
 
 
 if __name__ == "__main__":

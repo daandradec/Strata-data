@@ -6,6 +6,8 @@ param(
     [ValidateSet('ud-q4', 'compact', 'qwen38', 'todos')][string]$Modelo = 'ud-q4',
     [switch]$SinGentleShell,
     [switch]$IntegrarGentleShell,
+    # Tests only: Gentle Shell agent folder (default $HOME\.gentle-shell\agent).
+    [Parameter(DontShow=$true)][string]$GentleAgentDir,
     [Parameter(DontShow=$true)][switch]$FunctionsOnly
 )
 
@@ -198,7 +200,7 @@ try {
     $installed = @($profiles.Keys | Where-Object { $answer.profiles.PSObject.Properties.Name -contains $_ })
     $installedLabels = ($installed | ForEach-Object { $profiles[$_][0] }) -join ', '
     Write-Host '[4/4] Integracion opcional con Gentle Shell...'
-    $agent = Join-Path $HOME '.gentle-shell\agent'
+    $agent = if ($GentleAgentDir) { Assert-InstallPath $GentleAgentDir } else { Join-Path $HOME '.gentle-shell\agent' }
     $integrate = $IntegrarGentleShell.IsPresent
     if (-not $SinGentleShell -and -not $integrate -and (Test-Path -LiteralPath $agent)) {
         $choice = Read-Host "Configurar $installedLabels en Gentle Shell con respaldo de ajustes? [s/N]"

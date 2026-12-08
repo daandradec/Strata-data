@@ -119,7 +119,10 @@ viven en `Strata\terminal\`) registra los hashes previstos **antes** de
 escribirlos: después de un cierre abrupto se recuperan solo cambios
 demostrablemente propios. Si encuentra una edición personal posterior, se detiene
 conservándola en lugar de adivinar. Un journal del instalador anterior
-(protocolo 1) no se recupera automáticamente; sus respaldos se conservan.
+(protocolo 1) no se recupera automáticamente; sus respaldos se conservan. Cada
+error de recuperación nombra la ruta exacta de `.install-state\pending.json` y
+qué hacer; volver a una versión anterior del instalador después de un corte se
+explica en la [guía de respaldo](../docs/backup-and-restore.md#volver-a-una-versión-anterior-del-instalador).
 
 La consola contiene todo su árbol de procesos en un Windows Job Object. Cerrarla
 detiene sus propios instaladores; no mata servidores ajenos. No ejecutar dos
@@ -146,4 +149,7 @@ servidores de prueba. No descargan pesos ni alteran la instalación real. La
 prueba completa ejecuta el PS y worker reales contra un fork ficticio (con la
 disposición `terminal\` y los tres perfiles): sin `-Modelo` instala solo
 UD-Q4_K_XL y con `-Modelo todos`, dos veces, comprueba que cada perfil se instala
-una sola vez. GitHub Actions permanece deshabilitado.
+una sola vez. Otra prueba usa `-Modelo todos` con un perfil rechazado y
+`-IntegrarGentleShell` sobre una carpeta de agente temporal (parámetro oculto
+`-GentleAgentDir`, solo para pruebas): solo los perfiles instalados se registran y
+se listan. GitHub Actions permanece deshabilitado.

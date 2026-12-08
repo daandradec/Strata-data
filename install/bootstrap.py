@@ -126,18 +126,21 @@ def recover_pending(data, fork, state, head):
     journal = regular_path(state / "pending.json")
     if not journal.exists():
         return
+    # Every refusal names the journal and the way out (another installer revision may have written it).
+    help_text = (f" Revisa o borra {journal} si volviste a una version anterior del instalador"
+                 f" (docs/backup-and-restore.md); los respaldos config-backup-* de {state} se conservan.")
     record = json_read(journal)
     # Protocol 2 (fork terminal/bootstrap_setup.py): fork_dir is the checkout root, files live in terminal/.
     if record.get("protocol") != PROTOCOL or record.get("fork_commit") != head or record.get("fork_dir") != str(fork.resolve()) or record.get("data_dir") != str(data.resolve()):
-        raise InstallError("Hay una instalacion interrumpida de otra version/ruta. Sus respaldos se conservaron.")
+        raise InstallError(f"Hay una instalacion interrumpida de otra version/ruta en {journal}." + help_text)
     backup_name = record.get("backup", "")
     if not isinstance(backup_name, str) or not re.fullmatch(r"config-backup-[a-f0-9]{32}", backup_name):
-        raise InstallError("El registro de recuperacion no es valido; no se modificaron archivos.")
+        raise InstallError(f"El registro de recuperacion {journal} no es valido; no se modificaron archivos." + help_text)
     backup = regular_path(state / backup_name)
     originals, expected = record.get("before"), record.get("expected")
     # A journal written before UD existed lists only the older profiles' files; the fork writes only listed names.
     if not isinstance(originals, dict) or not originals or not set(originals) <= set(GENERATED) or not isinstance(expected, dict) or not set(expected) <= set(originals):
-        raise InstallError("El registro de recuperacion esta incompleto; no se modificaron archivos.")
+        raise InstallError(f"El registro de recuperacion {journal} esta incompleto; no se modificaron archivos." + help_text)
     term = terminal(fork)
     completed = json_read(state / "installed.json", {})
     owned = completed.get("generated")
@@ -154,13 +157,13 @@ def recover_pending(data, fork, state, head):
         if original_hash is not None:
             original = regular_path(backup / name)
             if not original.is_file() or digest(original) != original_hash:
-                raise InstallError("Un respaldo fue modificado; no se restauro automaticamente.")
+                raise InstallError(f"Un respaldo fue modificado ({original}); no se restauro automaticamente." + help_text)
             content = original.read_bytes()
         current = digest(target) if target.is_file() else None
         if current == original_hash:
             continue
         if name not in expected or current != expected[name]:
-            raise InstallError("Hay cambios personales despues de una interrupcion. No se descartaron; revisa .install-state.")
+            raise InstallError(f"Hay cambios personales despues de una interrupcion en {target}. No se descartaron." + help_text)
         restore.append((target, content))
     # Validate every file before changing any; unknown concurrent user edits survive.
     for target, content in restore:

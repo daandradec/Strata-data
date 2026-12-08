@@ -120,3 +120,16 @@ a agregar el modelo `qwen3.8-flash-next-iq3_xxs`, con la integración del instal
 
 El tag `qwen38-iq3xxs-stable` de los dos repositorios guarda el estado anterior. Estos pasos no se ejecutaron después
 del borrado.
+
+## Volver a una versión anterior del instalador
+
+Si una instalación de UD-Q4_K_XL se corta (cierre de la consola, apagado), queda
+`Strata-data\.install-state\pending.json`: el registro de recuperación con los hashes de los seis archivos
+generados (UD-Q4_K_XL, Compact y Qwen3.8). El instalador actual lo recupera solo al repetirse. Una revisión anterior
+del instalador (de antes de UD-Q4_K_XL, que solo conoce cuatro nombres) se detiene con "El registro de recuperacion
+esta incompleto" y no toca ningún archivo.
+
+Para volver a esa revisión, primero repetir una vez el instalador actual para que termine o deshaga lo interrumpido.
+Si eso no es posible, revisar `pending.json` y borrar solo ese archivo. Las carpetas `config-backup-*` de
+`.install-state` guardan las configuraciones originales de `Strata\terminal` por si hay que restaurar una a mano. Los
+errores de recuperación del instalador actual dicen la ruta exacta del registro y esta salida.
