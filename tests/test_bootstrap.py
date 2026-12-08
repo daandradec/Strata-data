@@ -477,7 +477,14 @@ class BootstrapWorkerTests(unittest.TestCase):
                 message = str(raised.exception)
                 self.assertIn(reason, message)
                 self.assertIn(str(journal), message)
-                self.assertIn("Revisa o borra " + str(journal) + " si volviste a una version anterior del instalador", message)
+                older = "Revisa o borra " + str(journal) + " si volviste a una version anterior del instalador"
+                keep = "No borres " + str(journal) + ": recupera los demas archivos al volver a ejecutar el instalador"
+                if reason in ("respaldo fue modificado", "cambios personales"):
+                    # R3-001: a file the user (or something else) changed after the cut: fix that file, keep the journal.
+                    self.assertIn(keep, message)
+                    self.assertNotIn("borra", message.replace("No borres", ""))
+                else:
+                    self.assertIn(older, message)
                 self.assertEqual(journal.read_bytes(), before)
                 self.assertEqual(self.calls, [])
 

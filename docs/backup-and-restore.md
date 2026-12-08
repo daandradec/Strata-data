@@ -133,3 +133,5 @@ Para volver a esa revisión, primero repetir una vez el instalador actual para q
 Si eso no es posible, revisar `pending.json` y borrar solo ese archivo. Las carpetas `config-backup-*` de
 `.install-state` guardan las configuraciones originales de `Strata\terminal` por si hay que restaurar una a mano. Los
 errores de recuperación del instalador actual dicen la ruta exacta del registro y esta salida.
+Si el error dice que un archivo cambió después del corte (un cambio personal o un respaldo modificado), no hay que
+borrar el registro: se revisa ese archivo y se repite el instalador, que con el registro recupera los demás.

@@ -126,9 +126,12 @@ def recover_pending(data, fork, state, head):
     journal = regular_path(state / "pending.json")
     if not journal.exists():
         return
-    # Every refusal names the journal and the way out (another installer revision may have written it).
+    # Every refusal names the journal; a journal this revision cannot read may come from an older installer.
     help_text = (f" Revisa o borra {journal} si volviste a una version anterior del instalador"
                  f" (docs/backup-and-restore.md); los respaldos config-backup-* de {state} se conservan.")
+    # A file changed after the cut: the journal still recovers the other files, so it must stay.
+    fix_file = (f" Revisa ese archivo (restaura tu version o descarta el cambio) y vuelve a ejecutar el instalador."
+                f" No borres {journal}: recupera los demas archivos al volver a ejecutar el instalador.")
     record = json_read(journal)
     # Protocol 2 (fork terminal/bootstrap_setup.py): fork_dir is the checkout root, files live in terminal/.
     if record.get("protocol") != PROTOCOL or record.get("fork_commit") != head or record.get("fork_dir") != str(fork.resolve()) or record.get("data_dir") != str(data.resolve()):
@@ -157,13 +160,13 @@ def recover_pending(data, fork, state, head):
         if original_hash is not None:
             original = regular_path(backup / name)
             if not original.is_file() or digest(original) != original_hash:
-                raise InstallError(f"Un respaldo fue modificado ({original}); no se restauro automaticamente." + help_text)
+                raise InstallError(f"Un respaldo fue modificado ({original}); no se restauro automaticamente." + fix_file)
             content = original.read_bytes()
         current = digest(target) if target.is_file() else None
         if current == original_hash:
             continue
         if name not in expected or current != expected[name]:
-            raise InstallError(f"Hay cambios personales despues de una interrupcion en {target}. No se descartaron." + help_text)
+            raise InstallError(f"Hay cambios personales despues de una interrupcion en {target}. No se descartaron." + fix_file)
         restore.append((target, content))
     # Validate every file before changing any; unknown concurrent user edits survive.
     for target, content in restore:
