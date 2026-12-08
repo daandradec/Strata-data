@@ -6,6 +6,9 @@
       },
       "strata/qwen4-35b-a3b-compact": {
         "reserveTokens": 32768
+      },
+      "strata/qwen4-35b-a3b-ud-q4_k_xl": {
+        "reserveTokens": 32768
       }
     }
   },

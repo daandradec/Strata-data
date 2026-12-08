@@ -1,8 +1,9 @@
 import { summarizeBounded } from './core.ts';
 
 const PROVIDER = 'strata';
-// The Strata models served on 127.0.0.1:38181 with a 131072-token context (one at a time).
-const MODELS = new Set(['qwen3.8-flash-next-iq3_xxs', 'qwen4-35b-a3b-compact']);
+// The Strata models served on 127.0.0.1:38181 (one at a time; the context window comes from the model registry).
+// Qwen3.8 IQ3_XXS stays listed so it works again if it is reinstalled.
+const MODELS = new Set(['qwen3.8-flash-next-iq3_xxs', 'qwen4-35b-a3b-compact', 'qwen4-35b-a3b-ud-q4_k_xl']);
 
 function checkAbort(signal) {
   signal?.throwIfAborted();

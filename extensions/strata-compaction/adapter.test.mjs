@@ -124,8 +124,8 @@ test('large history, split prefix, tool result and prior summary reach core with
   assert.equal(result.compaction.usage.totalTokens, usage.totalTokens * h.calls.length);
 });
 
-test('the Qwen4 Compact model gets the same bounded compaction', async () => {
-  for (const id of ['qwen4-35b-a3b-compact']) {
+test('the Qwen4 Compact and UD-Q4_K_XL models get the same bounded compaction', async () => {
+  for (const id of ['qwen4-35b-a3b-compact', 'qwen4-35b-a3b-ud-q4_k_xl']) {
     const h = harness(); h.ctx.model.id = id;
     const result = await h.run();
     assert.ok(result?.compaction, id);
