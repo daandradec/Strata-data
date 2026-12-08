@@ -105,3 +105,20 @@ git -C E:\Strata-data config --local pull.ff only
 git -C E:\Strata-data config --local fetch.prune true
 git -C E:\Strata-data config --local push.default simple
 ```
+
+## Volver a tener Qwen3.8 IQ3_XXS
+
+El 2026-12-07 se quitó Qwen3.8 IQ3_XXS de este PC (unos 79 GB: `models/IQ3_XXS`, `packs/iq3_xxs`, `mtp/`). Su código
+quedó: el perfil del instalador (`install/bootstrap.py`, `setup.py --bootstrap-model IQ3_XXS`), la opción oculta
+`-Model qwen38` de los lanzadores y su entrada en la extensión de compactación. Su motor sigue en
+`E:\Strata\terminal\engine`.
+
+Para volver a tenerlo:
+
+1. Instalar el perfil con el instalador (`install\Instalar.bat`), que vuelve a bajar unos 76 GB y escribe
+   `strata-iq3_xxs.json` y `run-iq3_xxs.bat`. Copias de los que había están en `backup\qwen38-config\`.
+2. Gentle Shell y Codex: las copias de `models.json`, `settings.json`, `qwen.config.toml`, el catálogo
+   `strata.json` y `config.toml` de antes del cambio están en `backup\qwen38-config\user-configs\`.
+3. Arrancarlo con `start_model_qwen.ps1 -Model qwen38` (no aparece en la ventana de selección).
+
+También queda el tag `qwen38-iq3xxs-stable` en los dos repositorios. Estos pasos no se ejecutaron después del borrado.
