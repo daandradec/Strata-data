@@ -25,18 +25,38 @@ PORT = 38181
 BASE_URL = "http://127.0.0.1:38181/v1"
 # The Qwen4 engine is a Strata component outside the checkout (%LOCALAPPDATA%\Strata\components).
 COMPONENT_EXE = "component:strata-q4-lite/strata-q4-lite"
+COMPONENT_EXES = ("component:strata-q4-lite", COMPONENT_EXE)   # UD may name the component without its exe
 PRIVATE_KEYS = ("before_load", "mcp_servers", "api_key")
-ORDER = ("IQ3_XXS", "Compact")   # check/install order; IQ3_XXS stays the default profile
+# Check/install order for --model all (-Modelo todos); UD-Q4_K_XL is the default profile.
+ORDER = ("UD-Q4_K_XL", "Compact", "IQ3_XXS")
+DEFAULT_MODEL = "UD-Q4_K_XL"
+ALL = "all"
 PROFILES = {
-    "IQ3_XXS": {"label": "Qwen3.8 IQ3_XXS", "model": "qwen3.8-flash-next-iq3_xxs", "name": "qwen3.8-flash-strata",
-                "files": ("strata-iq3_xxs.json", "run-iq3_xxs.bat")},
+    "UD-Q4_K_XL": {"label": "Qwen4 UD-Q4_K_XL", "model": "qwen4-35b-a3b-ud-q4_k_xl", "name": "qwen4-35b-a3b-ud-q4_k_xl-strata",
+                   "files": ("strata-qwen4-35b-a3b-ud-q4_k_xl.json", "run-qwen4-35b-a3b-ud-q4_k_xl.bat"),
+                   "input": ("text", "image")},
     "Compact": {"label": "Qwen4 Compact", "model": "qwen4-35b-a3b-compact", "name": "qwen4-35b-a3b-compact-strata",
-                "files": ("strata-qwen4-35b-a3b-compact.json", "run-qwen4-35b-a3b-compact.bat")},
+                "files": ("strata-qwen4-35b-a3b-compact.json", "run-qwen4-35b-a3b-compact.bat"), "input": ("text",)},
+    "IQ3_XXS": {"label": "Qwen3.8 IQ3_XXS", "model": "qwen3.8-flash-next-iq3_xxs", "name": "qwen3.8-flash-strata",
+                "files": ("strata-iq3_xxs.json", "run-iq3_xxs.bat"), "input": ("text",)},
 }
 GENERATED = tuple(name for model in ORDER for name in PROFILES[model]["files"])
-MODEL = PROFILES["IQ3_XXS"]["model"]
-REF = "strata/" + MODEL
-REFS = tuple("strata/" + PROFILES[model]["model"] for model in ORDER)
+
+
+def select_models(values=None):
+    """CLI values (profile names or "all") -> profiles in ORDER; nothing selected means the default."""
+    values = list(values or ())
+    unknown = [item for item in values if item != ALL and item not in PROFILES]
+    if unknown:
+        raise InstallError("Modelo desconocido: " + ", ".join(map(str, unknown)) + ".")
+    if not values:
+        return (DEFAULT_MODEL,)
+    return ORDER if ALL in values else tuple(model for model in ORDER if model in values)
+
+
+def labels(models):
+    names = [PROFILES[model]["label"] for model in models]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " y " + names[-1]
 
 
 class InstallError(Exception):
@@ -115,7 +135,8 @@ def recover_pending(data, fork, state, head):
         raise InstallError("El registro de recuperacion no es valido; no se modificaron archivos.")
     backup = regular_path(state / backup_name)
     originals, expected = record.get("before"), record.get("expected")
-    if not isinstance(originals, dict) or set(originals) != set(GENERATED) or not isinstance(expected, dict) or not set(expected) <= set(GENERATED):
+    # A journal written before UD existed lists only the older profiles' files; the fork writes only listed names.
+    if not isinstance(originals, dict) or not originals or not set(originals) <= set(GENERATED) or not isinstance(expected, dict) or not set(expected) <= set(originals):
         raise InstallError("El registro de recuperacion esta incompleto; no se modificaron archivos.")
     term = terminal(fork)
     completed = json_read(state / "installed.json", {})
@@ -126,7 +147,7 @@ def recover_pending(data, fork, state, head):
             journal.unlink()  # success was committed; do not roll a completed install back
             return
     restore = []
-    for name in GENERATED:
+    for name in (name for name in GENERATED if name in originals):
         target = regular_path(term / name)
         original_hash = originals[name]
         content = None
@@ -257,10 +278,15 @@ def tokenizer_files(cfg, data, expected):
         asset(tokenizer / name, data)
 
 
+def check_context(text):
+    # The launchers keep a context of at least 131072 and leave a larger one (262144) alone.
+    if not (text or "").isdigit() or int(text) < CONTEXT:
+        raise InstallError(f"El contexto debe ser de al menos {CONTEXT} tokens.")
+
+
 def verify_iq3(data, fork):
     cfg, args, term = profile_config(data, fork, "IQ3_XXS")
-    if value(args, "--max-context") != str(CONTEXT):
-        raise InstallError("El contexto no es 131072.")
+    check_context(value(args, "--max-context"))
     asset(cfg.get("exe", ""), term)
     if "--expert-profile" in args:
         profile = value(args, "--expert-profile")
@@ -291,8 +317,7 @@ def verify_compact(data, fork):
     cfg, args, _ = profile_config(data, fork, "Compact")
     if cfg.get("exe") != COMPONENT_EXE:
         raise InstallError("La configuracion Compact no usa el engine strata-q4-lite.")
-    if value(args, "--max-ctx") != str(CONTEXT):
-        raise InstallError("El contexto no es 131072.")
+    check_context(value(args, "--max-ctx"))
     models = data / "models/qwen4-35b-a3b"
     same(asset(value(args, "--model"), data), models / "Qwen4-35B-A3B-Compact.strata", "El modelo pertenece a otro perfil.")
     ple = asset(value(args, "--ple-gguf"), data).resolve()
@@ -306,9 +331,49 @@ def verify_compact(data, fork):
     return cfg
 
 
-def verify(data, fork, model="IQ3_XXS"):
+def inside(path, parent, message):
+    if not isinstance(path, str) or not Path(path).is_absolute() or not regular_path(path).resolve().is_relative_to(Path(parent).resolve()):
+        raise InstallError(message)
+
+
+def verify_ud(data, fork):
+    """Same structure as Compact; UD reads GGUF shards (trunk + PLE shard) and pictures (vision block)."""
+    cfg, args, term = profile_config(data, fork, "UD-Q4_K_XL")
+    if cfg.get("exe") not in COMPONENT_EXES:
+        raise InstallError("La configuracion UD-Q4_K_XL no usa el engine strata-q4-lite.")
+    check_context(value(args, "--max-context"))
+    models, pack = data / "models/qwen4-35b-a3b", data / "packs/qwen4-35b-a3b-ud-q4_k_xl"
+    trunk = models / "trunk40.gguf"
+    same(asset(value(args, "--native"), data), trunk, "El modelo pertenece a otro perfil.")
+    if "--native-dense-gguf" in args:
+        same(asset(value(args, "--native-dense-gguf"), data), trunk, "El modelo pertenece a otro perfil.")
+    same(asset(value(args, "--ple-gguf"), data), models / "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+         "La tabla PLE pertenece a otra instalacion.")
+    if "--pack" in args:
+        same(asset(value(args, "--pack"), data, directory=True), pack, "El pack pertenece a otro perfil.")
+    if "--expert-profile" in args:
+        inside(value(args, "--expert-profile"), data, "El perfil de expertos pertenece a otra instalacion.")
+    tokenizer_files(cfg, data, pack / "tokenizer")
+    if cfg.get("qwen4_mtp") is not None:
+        if not isinstance(cfg["qwen4_mtp"], str):
+            raise InstallError("La capa MTP no es valida.")
+        same(asset(cfg["qwen4_mtp"], data, directory=True), models / "mtp-rt", "La capa MTP pertenece a otra instalacion.")
+    vision = cfg.get("vision")
+    if vision is not None:
+        # Its exe is a Strata component outside both checkouts; its weights must be this install's.
+        if not isinstance(vision, dict):
+            raise InstallError("La configuracion de vision no es valida.")
+        if "mmproj" in vision:
+            inside(vision["mmproj"], models, "La vision pertenece a otra instalacion.")
+            asset(vision["mmproj"], data)
+        if "model" in vision:
+            same(asset(vision["model"], data), trunk, "La vision pertenece a otra instalacion.")
+    return cfg
+
+
+def verify(data, fork, model=DEFAULT_MODEL):
     """Structural verification only: no inference or model process is launched."""
-    return {"IQ3_XXS": verify_iq3, "Compact": verify_compact}[model](data, fork)
+    return {"UD-Q4_K_XL": verify_ud, "IQ3_XXS": verify_iq3, "Compact": verify_compact}[model](data, fork)
 
 
 def diagnose(data, fork, state, model, runner):
@@ -390,8 +455,10 @@ def install_profile(data, fork, state, model, source, runner, verifier):
     return "installed"
 
 
-def prepare(data, fork, runner=native, verifier=verify):
-    """Check each profile; install every one that passes; fail only if none passes."""
+def prepare(data, fork, runner=native, verifier=verify, models=None):
+    """Check and install the selected profiles (default UD-Q4_K_XL). One selected profile that cannot be
+    installed is an error; with several (--model all) a refused/failed one is skipped, failing only if none passes."""
+    models = select_models(models)
     data, fork = paths(data, fork)
     state = regular_path(data / ".install-state")
     state.mkdir(exist_ok=True)
@@ -400,16 +467,18 @@ def prepare(data, fork, runner=native, verifier=verify):
         recover_pending(data, fork, state, source[0])
         source = source_status(fork)
     results, skipped = {}, {}
-    for model in ORDER:
+    for model in models:
         errors = diagnose(data, fork, state, model, runner)
         if errors is not None:
             skipped[model] = errors
-            continue
-        try:
-            results[model] = install_profile(data, fork, state, model, source, runner, verifier)
-        except InstallError as error:
-            # Already rolled back; a refused or failed profile must not hide the other one.
-            skipped[model] = [str(error)]
+        else:
+            try:
+                results[model] = install_profile(data, fork, state, model, source, runner, verifier)
+            except InstallError as error:
+                # Already rolled back; a refused or failed profile must not hide the others.
+                skipped[model] = [str(error)]
+        if len(models) == 1 and model in skipped:
+            raise InstallError(f"No se instalo {PROFILES[model]['label']}: " + "; ".join(skipped[model]))
     if not results:
         detail = " | ".join(f"{PROFILES[model]['label']}: " + "; ".join(errors) for model, errors in skipped.items())
         raise InstallError("No se instalo ningun perfil: " + detail)
@@ -427,7 +496,9 @@ def object_at(parent, key):
     return result
 
 
-def gentle(data, agent):
+def gentle(data, agent, models=None):
+    """Register only the selected/installed profiles (default UD-Q4_K_XL); other entries stay untouched."""
+    selected = select_models(models)
     data, agent = regular_path(data), regular_path(agent)
     if not agent.is_dir():
         return {"status": "absent", "message": "Gentle Shell no esta instalado; no se crearon ajustes."}
@@ -455,7 +526,7 @@ def gentle(data, agent):
     if not inserted:
         updated_entries.append(extension)
     settings["extensions"] = updated_entries
-    for ref in REFS:
+    for ref in ("strata/" + PROFILES[model]["model"] for model in selected):
         override = object_at(object_at(object_at(settings, "compaction"), "modelOverrides"), ref)
         override["reserveTokens"] = 32768
         object_at(settings, "modelThinkingLevels")[ref] = "high"
@@ -471,14 +542,14 @@ def gentle(data, agent):
     model_list = provider.setdefault("models", [])
     if not isinstance(model_list, list) or not all(isinstance(m, dict) for m in model_list):
         raise InstallError("La lista de modelos no es valida; no se cambiaron ajustes.")
-    for profile in (PROFILES[name] for name in ORDER):
+    for profile in (PROFILES[name] for name in selected):
         matches = [m for m in model_list if m.get("id") == profile["model"]]
         if len(matches) > 1:
             raise InstallError("Hay entradas duplicadas del modelo; no se cambiaron ajustes.")
         model = matches[0] if matches else {}
         if model.get("headers") or model.get("apiKey") or model.get("baseUrl") not in (None, BASE_URL) or model.get("api") not in (None, "openai-completions"):
             raise InstallError("El modelo tiene transporte/autenticacion personalizada; no se reemplazo.")
-        model.update(id=profile["model"], name=profile["name"], reasoning=True, input=["text"],
+        model.update(id=profile["model"], name=profile["name"], reasoning=True, input=list(profile["input"]),
                      contextWindow=CONTEXT, maxTokens=8192,
                      cost={"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0})
         if not matches:
@@ -510,7 +581,7 @@ def gentle(data, agent):
                 else:
                     atomic_bytes(path, originals[path])
         raise
-    return {"status": "configured", "message": "Gentle Shell configurado (Qwen3.8 IQ3_XXS y Qwen4 Compact). Usa /reload o una sesion nueva.", "backup": str(backup)}
+    return {"status": "configured", "message": f"Gentle Shell configurado ({labels(selected)}). Usa /reload o una sesion nueva.", "backup": str(backup)}
 
 
 def main():
@@ -519,16 +590,20 @@ def main():
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--strata-dir")
     parser.add_argument("--agent-dir")
+    # Repeatable; "all" = every profile in ORDER. Without --model: UD-Q4_K_XL.
+    parser.add_argument("--model", action="append", choices=(*ORDER, ALL),
+                        help="perfil a instalar/registrar (repetible); all = todos; por defecto " + DEFAULT_MODEL)
     args = parser.parse_args()
     try:
+        models = select_models(args.model)
         if args.action == "prepare":
             if not args.strata_dir:
                 raise InstallError("Falta --strata-dir.")
-            result = prepare(Path(args.data_dir), Path(args.strata_dir))
+            result = prepare(Path(args.data_dir), Path(args.strata_dir), models=models)
         else:
             if not args.agent_dir:
                 raise InstallError("Falta --agent-dir.")
-            result = gentle(Path(args.data_dir), Path(args.agent_dir))
+            result = gentle(Path(args.data_dir), Path(args.agent_dir), models=models)
         print(json.dumps(result, ensure_ascii=True))
         return 0
     except (InstallError, OSError, ValueError) as error:

@@ -15,15 +15,27 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install\Instalar-Strata.ps
 ```
 
 El script descarga tu fork en la carpeta hermana `Strata`, selecciona
-`strata-local-installation`, instala lo necesario y configura IQ3_XXS con 128K de
+`qwen4-local`, instala lo necesario y configura **Qwen4 UD-Q4_K_XL** con 128K de
 contexto y puerto 38181. Si ya está preparado, lo reutiliza. El modelo **no se
 inicia automáticamente**. Si detecta Gentle Shell, pregunta si quieres integrarlo
 con respaldo de tus ajustes.
 
-Necesitas Windows x64, Git, controlador compatible y hardware suficiente. El
-perfil automático es conservador: al menos 60 GiB de RAM y GPU compatible de clase
-20 GB o más; los pesos son aproximadamente 76 GB, más dependencias. No instala drivers ni fuerza
-un equipo incompatible. [Detalles y opciones](install/README.md).
+Para elegir otro modelo, añade `-Modelo` al comando (o a `Instalar.bat` desde una
+consola):
+
+| `-Modelo` | Instala | Descarga aprox. | Requisito |
+| --- | --- | --- | --- |
+| `ud-q4` (predeterminado) | Qwen4 UD-Q4_K_XL, lee imágenes | ~41 GB | 60 GiB de RAM y GPU de 15.5 GiB |
+| `compact` | Qwen4 Compact | ~34 GB | 32 GiB de RAM y GPU de 11.5 GiB |
+| `qwen38` | Qwen3.8 IQ3_XXS | ~76 GB | 60 GiB de RAM y GPU de 15.5 GiB |
+| `todos` | los tres, en ese orden | ~151 GB | cada uno el suyo |
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install\Instalar-Strata.ps1 -Modelo todos
+```
+
+Necesitas Windows x64, Git, controlador compatible y hardware suficiente. No instala
+drivers ni fuerza un equipo incompatible. [Detalles y opciones](install/README.md).
 
 ## Usar Strata
 
@@ -45,7 +57,7 @@ Desde una terminal, `-Model qwen4-ud` o `-Model qwen4-compact` eligen sin ventan
 configuración tiene menos, se sube a 131072; si tiene más (por ejemplo 262144), se respeta.
 
 Qwen3.8 IQ3_XXS se borró de este PC, pero su código sigue aquí: tras volver a instalarlo
-(el instalador no cambió), `-Model qwen38` funciona otra vez. Sin el modelo instalado,
+(`Instalar-Strata.ps1 -Modelo qwen38`), `-Model qwen38` funciona otra vez. Sin el modelo instalado,
 indica qué archivo falta.
 
 Mantén abierta la consola que cargó el modelo. Los lanzadores no matan procesos ajenos.

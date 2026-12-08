@@ -126,8 +126,10 @@ Strata-local/
 ### 3. Instalar los modelos sin arrancarlos automáticamente
 
 La vía recomendada es el [instalador de un comando](../install/README.md): comprueba
-y, si el equipo lo admite, instala Qwen3.8 IQ3_XXS y Qwen4 Compact con
-`terminal\setup.py --bootstrap-check/--bootstrap-install --bootstrap-model IQ3_XXS|Compact`.
+y, si el equipo lo admite, instala el modelo elegido con `-Modelo`: `ud-q4` (Qwen4
+UD-Q4_K_XL, predeterminado), `compact` (Qwen4 Compact), `qwen38` (Qwen3.8 IQ3_XXS) o
+`todos`, con
+`terminal\setup.py --bootstrap-check/--bootstrap-install --bootstrap-model UD-Q4_K_XL|Compact|IQ3_XXS`.
 
 Manualmente, solo si el equipo es adecuado para ese modelo/contexto, ejecutar el
 instalador normal del fork. Se usa `--setup` explícitamente para generar
@@ -230,12 +232,13 @@ Gentle Shell y sus ajustes se preparan por separado; no se instalan al clonar:
 | Proveedor | `strata` |
 | API | `openai-completions` |
 | Base URL | `http://127.0.0.1:38181/v1` |
-| IDs de los modelos dentro del proveedor | `qwen3.8-flash-next-iq3_xxs`, `qwen4-35b-a3b-compact` |
-| Referencias completas en los ajustes | `strata/qwen3.8-flash-next-iq3_xxs`, `strata/qwen4-35b-a3b-compact` |
+| IDs de los modelos dentro del proveedor | `qwen4-35b-a3b-ud-q4_k_xl` (texto e imágenes), `qwen4-35b-a3b-compact`, `qwen3.8-flash-next-iq3_xxs` |
+| Referencias completas en los ajustes | `strata/` + el ID |
 | Ventana de contexto / `maxTokens` | `131072` / `8192` |
 
-Esa tabla es lo que escribe el instalador. En este PC se cambió a mano: Qwen3.8 se quitó, se agregó
-`strata/qwen4-35b-a3b-ud-q4_k_xl` (texto e imágenes) y la ventana de contexto de UD-Q4_K_XL y Compact es `262144`.
+Esa tabla es lo que escribe el instalador, solo para los modelos que dejó instalados (por
+defecto UD-Q4_K_XL). En este PC se cambió a mano: Qwen3.8 se quitó y la ventana de contexto
+de UD-Q4_K_XL y Compact es `262144`.
 
 El [instalador de un comando](../install/README.md) con `-IntegrarGentleShell` aplica
 estos valores (y pensamiento `high`) con respaldo, sin reemplazar otros modelos.

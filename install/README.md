@@ -11,19 +11,29 @@ instalado. El fork prepara Python privado y las dependencias que falten.
 
 ## Qué instala
 
-Dos perfiles fijos, ambos con contexto **131072 (128K)**, puerto **38181** y host
-`127.0.0.1`. Se usa un modelo a la vez; se elige al arrancar:
+Tres perfiles fijos, todos instalados con contexto **131072 (128K)** (la comprobación acepta uno mayor, por ejemplo
+262144, si se subió a mano), puerto **38181** y host
+`127.0.0.1`. Por defecto se instala solo **Qwen4 UD-Q4_K_XL**; `-Modelo` elige otro
+o los tres. Se usa un modelo a la vez; se elige al arrancar:
 
-| Perfil | Uso | Descarga aprox. | Requisito del perfil automático |
-| --- | --- | --- | --- |
-| Qwen3.8 IQ3_XXS (`qwen3.8-flash-next-iq3_xxs`) | calidad, predeterminado | ~76 GB | 60 GiB de RAM y GPU de 15.5 GiB de VRAM |
-| Qwen4 Compact (`qwen4-35b-a3b-compact`) | velocidad | ~34 GB | 32 GiB de RAM y GPU de 11.5 GiB de VRAM |
+| `-Modelo` | Perfil (`--model` del worker) | Uso | Descarga aprox. | Requisito del perfil automático |
+| --- | --- | --- | --- | --- |
+| `ud-q4` (predeterminado) | Qwen4 UD-Q4_K_XL (`qwen4-35b-a3b-ud-q4_k_xl`, `UD-Q4_K_XL`) | calidad, lee imágenes | ~41 GB | 60 GiB de RAM y GPU de 15.5 GiB de VRAM |
+| `compact` | Qwen4 Compact (`qwen4-35b-a3b-compact`, `Compact`) | velocidad | ~34 GB | 32 GiB de RAM y GPU de 11.5 GiB de VRAM |
+| `qwen38` | Qwen3.8 IQ3_XXS (`qwen3.8-flash-next-iq3_xxs`, `IQ3_XXS`) | calidad, solo texto | ~76 GB | 60 GiB de RAM y GPU de 15.5 GiB de VRAM |
+| `todos` | los tres, en este orden: UD-Q4_K_XL, Compact, IQ3_XXS (`all`) | | ~151 GB | cada uno el suyo |
 
-Cada perfil se comprueba por separado (IQ3_XXS primero, luego Compact). Se
-instala cada perfil que supere su comprobación. Un perfil que no la supera, que
-falla al instalarse (se deshace) o cuya configuración fue personalizada a mano
-(no se toca) se informa como omitido con su motivo, y el otro perfil sigue. El
-instalador solo falla si **ningún** perfil queda instalado. Una configuración
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install\Instalar-Strata.ps1 -Modelo compact
+.\install\Instalar.bat -Modelo todos
+```
+
+Con **un** modelo elegido, si el equipo no supera su comprobación, si falla al
+instalarse (se deshace) o si su configuración fue personalizada a mano (no se toca),
+el instalador termina con error y el motivo. Con `todos` cada perfil se comprueba
+por separado y en ese orden; el que no se puede instalar se informa como omitido
+con su motivo y los demás siguen. Solo falla si **ningún** perfil queda instalado.
+Los perfiles instalados antes con otro `-Modelo` se conservan. Una configuración
 sin `host` vale como `127.0.0.1`: es lo que usa el servidor por defecto.
 
 ## Qué hace
@@ -37,15 +47,22 @@ sin `host` vale como `127.0.0.1`: es lo que usa el servidor por defecto.
 3. Prepara Python con `START-HERE.bat --help` (crea `Strata\terminal\.venv`); esto
    no instala el modelo ni llama al selector/migrador de datos. Luego usa el
    diagnóstico realmente read-only
-   `terminal\setup.py --bootstrap-check --data-dir <Strata-data> --bootstrap-model IQ3_XXS|Compact`
+   `terminal\setup.py --bootstrap-check --data-dir <Strata-data> --bootstrap-model UD-Q4_K_XL|Compact|IQ3_XXS`
    (protocolo 2), **no** el antiguo `--check`.
-4. Instala cada perfil aprobado mediante `--bootstrap-install` con el mismo
-   `--bootstrap-model`: KV int8, sin visión, sin inicio automático. No mueve datos
-   de otras instalaciones ni cambia el registro global de rutas de Strata. El
-   instalador del fork calcula el espacio restante y reutiliza descargas válidas.
-   Genera en `Strata\terminal\`: `strata-iq3_xxs.json`/`run-iq3_xxs.bat` y
-   `strata-qwen4-35b-a3b-compact.json`/`run-qwen4-35b-a3b-compact.bat`.
+4. Instala cada perfil elegido y aprobado mediante `--bootstrap-install` con el mismo
+   `--bootstrap-model`: KV int8, sin inicio automático (solo UD-Q4_K_XL lleva
+   visión). No mueve datos de otras instalaciones ni cambia el registro global de
+   rutas de Strata. El instalador del fork calcula el espacio restante y reutiliza
+   descargas válidas. Genera en `Strata\terminal\`:
+   `strata-qwen4-35b-a3b-ud-q4_k_xl.json`/`run-qwen4-35b-a3b-ud-q4_k_xl.bat`,
+   `strata-qwen4-35b-a3b-compact.json`/`run-qwen4-35b-a3b-compact.bat` y
+   `strata-iq3_xxs.json`/`run-iq3_xxs.bat`.
 5. Comprueba sin inferencia:
+   - UD-Q4_K_XL: engine `component:strata-q4-lite`, `--max-context 131072`, en
+     `Strata-data\models\qwen4-35b-a3b` `trunk40.gguf` (`--native`) y
+     `Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf` (`--ple-gguf`) no vacíos, pack y
+     tokenizer `packs\qwen4-35b-a3b-ud-q4_k_xl`, MTP `mtp-rt` y los pesos de visión
+     de esa misma carpeta.
    - IQ3_XXS: rutas, engine `terminal\engine\strata.exe`, pack, tokenizer, MTP y que
      ambos GGUF estén completos según su directorio de tensores.
    - Compact: engine `component:strata-q4-lite/strata-q4-lite` (componente de
@@ -63,11 +80,13 @@ Esto **no** es el mínimo universal de Strata; equipos menores pueden seguir la
 El instalador no inicia ningún modelo. Desde `Strata-data`:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\start_model_qwen.ps1 -Model qwen38         # Qwen3.8 IQ3_XXS
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start_model_qwen.ps1 -Model qwen4-ud       # Qwen4 UD-Q4_K_XL
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start_model_qwen.ps1 -Model qwen4-compact  # Qwen4 Compact
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start_model_qwen.ps1 -Model qwen38         # Qwen3.8 IQ3_XXS
 ```
 
-`start_web_strata.ps1` acepta el mismo `-Model`.
+`start_web_strata.ps1` acepta el mismo `-Model`. Al terminar, el instalador lista
+solo los perfiles que quedaron instalados.
 
 ## Gentle Shell es opcional
 
@@ -79,9 +98,11 @@ Shell ni toca autenticación o sesiones.
 - `-IntegrarGentleShell`: consentimiento explícito para integrar sin preguntar.
 
 La integración conserva otros modelos, overrides y nivel global de pensamiento.
-Solo prepara el proveedor local `strata`, los modelos `qwen3.8-flash-next-iq3_xxs`
-y `qwen4-35b-a3b-compact` (ventana 131072, `maxTokens` 8192), la ruta real de la
-extensión, `reserveTokens=32768` y pensamiento `high` para ambos. Si el proveedor o
+Solo prepara el proveedor local `strata` y registra los modelos que esta ejecución
+dejó instalados: `qwen4-35b-a3b-ud-q4_k_xl` (entrada texto e imagen),
+`qwen4-35b-a3b-compact` y/o `qwen3.8-flash-next-iq3_xxs` (solo texto), con ventana
+131072 y `maxTokens` 8192, la ruta real de la extensión, `reserveTokens=32768` y
+pensamiento `high` para cada uno. Si el proveedor o
 un modelo ya usa otra URL/autenticación, se detiene sin reemplazarlo. Los respaldos
 quedan dentro de `agent/.strata-install-backups/`, con la privacidad del perfil
 original, nunca en este repositorio público. Después usar `/reload` o una sesión nueva.
@@ -122,6 +143,7 @@ node --test tests/repository.test.mjs extensions/strata-compaction/*.test.mjs
 
 Las pruebas usan repositorios temporales, hardware/instaladores ficticios y
 servidores de prueba. No descargan pesos ni alteran la instalación real. La
-prueba completa ejecuta el PS y worker reales dos veces contra un fork ficticio
-(con la disposición `terminal\` y ambos perfiles) y comprueba que cada perfil se
-instala una sola vez. GitHub Actions permanece deshabilitado.
+prueba completa ejecuta el PS y worker reales contra un fork ficticio (con la
+disposición `terminal\` y los tres perfiles): sin `-Modelo` instala solo
+UD-Q4_K_XL y con `-Modelo todos`, dos veces, comprueba que cada perfil se instala
+una sola vez. GitHub Actions permanece deshabilitado.

@@ -1,11 +1,21 @@
-# Windows PowerShell 5.1+. Installs the fixed profiles (Qwen3.8 IQ3_XXS and Qwen4 Compact,
-# 128K, port 38181) of the qwen4-local fork; never loads a model.
+# Windows PowerShell 5.1+. Installs the chosen fixed profile(s) of the qwen4-local fork (128K, port 38181);
+# never loads a model. -Modelo: ud-q4 (Qwen4 UD-Q4_K_XL, default), compact (Qwen4 Compact),
+# qwen38 (Qwen3.8 IQ3_XXS) or todos (all three, in that order: UD-Q4_K_XL, Compact, IQ3_XXS).
 [CmdletBinding()]
 param(
+    [ValidateSet('ud-q4', 'compact', 'qwen38', 'todos')][string]$Modelo = 'ud-q4',
     [switch]$SinGentleShell,
     [switch]$IntegrarGentleShell,
     [Parameter(DontShow=$true)][switch]$FunctionsOnly
 )
+
+function ConvertTo-InstallModel {
+    # -Modelo value -> bootstrap.py --model value.
+    param([string]$Modelo)
+    $map = @{ 'ud-q4'='UD-Q4_K_XL'; 'compact'='Compact'; 'qwen38'='IQ3_XXS'; 'todos'='all' }
+    if (-not $map.ContainsKey($Modelo)) { throw "Modelo desconocido: $Modelo. Usa ud-q4, compact, qwen38 o todos." }
+    return $map[$Modelo]
+}
 
 function Assert-InstallPath {
     param([string]$Path)
@@ -83,7 +93,8 @@ function Assert-InstallRepository {
     $changed = (Invoke-InstallGit $Git $Root @('diff','--name-only','HEAD') $State).Text
     foreach ($name in @($changed -split '\r?\n' | Where-Object { $_ })) {
         if ($name -notin @('terminal/strata-iq3_xxs.json','terminal/run-iq3_xxs.bat',
-                           'terminal/strata-qwen4-35b-a3b-compact.json','terminal/run-qwen4-35b-a3b-compact.bat')) {
+                           'terminal/strata-qwen4-35b-a3b-compact.json','terminal/run-qwen4-35b-a3b-compact.bat',
+                           'terminal/strata-qwen4-35b-a3b-ud-q4_k_xl.json','terminal/run-qwen4-35b-a3b-ud-q4_k_xl.bat')) {
             throw 'Hay cambios locales de codigo en Strata. Guardalos antes de continuar.'
         }
     }
@@ -144,6 +155,13 @@ $lock = $null
 try {
     if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) { throw 'Este instalador requiere Windows de 64 bits.' }
     if ($SinGentleShell -and $IntegrarGentleShell) { throw 'Elige solo una opcion de Gentle Shell.' }
+    $selection = ConvertTo-InstallModel $Modelo
+    $profiles = [ordered]@{
+        'UD-Q4_K_XL' = @('Qwen4 UD-Q4_K_XL', '~41 GB; requiere 60 GiB de RAM y 15.5 GiB de VRAM', 'qwen4-ud       ', 'calidad, lee imagenes')
+        'Compact'    = @('Qwen4 Compact', '~34 GB; requiere 32 GiB de RAM y 11.5 GiB de VRAM', 'qwen4-compact  ', 'velocidad')
+        'IQ3_XXS'    = @('Qwen3.8 IQ3_XXS', '~76 GB; requiere 60 GiB de RAM y 15.5 GiB de VRAM', 'qwen38         ', 'calidad, solo texto')
+    }
+    $chosen = @(if ($selection -eq 'all') { $profiles.Keys } else { $selection })
     $layout = Get-InstallPaths $PSScriptRoot
     $worker = Join-Path $PSScriptRoot 'bootstrap.py'
     $launcher = Join-Path $layout.Data 'start_model_qwen.ps1'
@@ -169,27 +187,34 @@ try {
     $version = Invoke-InstallCommand $python @('-c','import sys,struct;print(sys.version_info.major,sys.version_info.minor,struct.calcsize(chr(80))*8)') $layout.Fork $layout.State
     $numbers = @($version.Text -split ' ')
     if ($version.Code -ne 0 -or $numbers.Count -ne 3 -or [int]$numbers[0] -ne 3 -or [int]$numbers[1] -lt 10 -or [int]$numbers[2] -ne 64) { throw 'El entorno Python no es valido (se requiere Python 3.10+ de 64 bits). No se reemplazo.' }
-    Write-Host '[3/4] Comprobando e instalando Qwen3.8 IQ3_XXS y Qwen4 Compact / 128K / puerto 38181...'
-    Write-Host 'Cada perfil se instala solo si este equipo supera su comprobacion:'
-    Write-Host '  Qwen3.8 IQ3_XXS (calidad): ~76 GB; requiere 60 GiB de RAM y 15.5 GiB de VRAM.'
-    Write-Host '  Qwen4 Compact (velocidad): ~34 GB; requiere 32 GiB de RAM y 11.5 GiB de VRAM.'
+    Write-Host ('[3/4] Comprobando e instalando ' + (($chosen | ForEach-Object { $profiles[$_][0] }) -join ', ') + ' / 128K / puerto 38181...')
+    if ($chosen.Count -gt 1) { Write-Host 'Cada perfil se instala solo si este equipo supera su comprobacion:' }
+    else { Write-Host 'Se instala solo si este equipo supera su comprobacion (otro modelo: -Modelo compact, qwen38 o todos):' }
+    foreach ($name in $chosen) { Write-Host ('  ' + $profiles[$name][0] + ' (' + $profiles[$name][3] + '): ' + $profiles[$name][1] + '.') }
     Write-Host 'Si faltan los pesos se descargan, mas dependencias. Puede tardar bastante.'
-    $answer = Invoke-InstallWorker $python $worker @('prepare','--data-dir',$layout.Data,'--strata-dir',$layout.Fork) $layout.Data $layout.State
+    $answer = Invoke-InstallWorker $python $worker @('prepare','--data-dir',$layout.Data,'--strata-dir',$layout.Fork,'--model',$selection) $layout.Data $layout.State
     Write-Host $answer.message
+    # Only the profiles that this run installed or reused are offered to Gentle Shell and listed below.
+    $installed = @($profiles.Keys | Where-Object { $answer.profiles.PSObject.Properties.Name -contains $_ })
+    $installedLabels = ($installed | ForEach-Object { $profiles[$_][0] }) -join ', '
     Write-Host '[4/4] Integracion opcional con Gentle Shell...'
     $agent = Join-Path $HOME '.gentle-shell\agent'
     $integrate = $IntegrarGentleShell.IsPresent
     if (-not $SinGentleShell -and -not $integrate -and (Test-Path -LiteralPath $agent)) {
-        $choice = Read-Host 'Configurar Qwen3.8 IQ3_XXS y Qwen4 Compact en Gentle Shell con respaldo de ajustes? [s/N]'
+        $choice = Read-Host "Configurar $installedLabels en Gentle Shell con respaldo de ajustes? [s/N]"
         $integrate = $choice -in @('s','si')
     }
     if ($integrate) {
-        $answer = Invoke-InstallWorker $python $worker @('gentle','--data-dir',$layout.Data,'--agent-dir',$agent) $layout.Data $layout.State
+        $gentleArguments = @('gentle','--data-dir',$layout.Data,'--agent-dir',$agent)
+        foreach ($name in $installed) { $gentleArguments += @('--model',$name) }
+        $answer = Invoke-InstallWorker $python $worker $gentleArguments $layout.Data $layout.State
         Write-Host $answer.message
     }
     Write-Host 'Listo. El modelo NO se inicio. Un modelo a la vez en el puerto 38181:' -ForegroundColor Green
-    Write-Host '  start_model_qwen.ps1 -Model qwen38          (Qwen3.8 IQ3_XXS, predeterminado)'
-    Write-Host '  start_model_qwen.ps1 -Model qwen4-compact   (Qwen4 Compact)'
+    foreach ($name in $installed) {
+        $default = if ($name -eq 'UD-Q4_K_XL') { ', predeterminado' } else { '' }
+        Write-Host ('  start_model_qwen.ps1 -Model ' + $profiles[$name][2] + '(' + $profiles[$name][0] + $default + ')')
+    }
     Write-Host 'o start_web_strata.ps1 con el mismo -Model, en Strata-data.'
     exit 0
 } catch {
