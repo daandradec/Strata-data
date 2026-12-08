@@ -9,6 +9,7 @@
 !/install/
 !/start_model_qwen.ps1
 !/start_web_strata.ps1
+!/Iniciar-Strata.bat
 !/extensions/
 /extensions/*
 !/extensions/strata-compaction/
@@ -19,6 +20,7 @@
 !/odd/tasks/strata-compaction.md
 !/odd/tasks/strata-compaction-reload.md
 !/odd/tasks/strata-dedicated-port.md
+!/odd/tasks/qwen4-upgrade.md
 
 # Private configuration and key material, even inside allowed directories.
 .env

@@ -32,7 +32,7 @@ const sourcePaths = [
   'tests/repository.test.mjs', 'tests/test_launchers.py',
   'tests/test_bootstrap.py', 'install/Instalar-Strata.ps1',
   'install/Instalar.bat', 'install/bootstrap.py', 'install/README.md',
-  'start_model_qwen.ps1', 'start_web_strata.ps1',
+  'start_model_qwen.ps1', 'start_web_strata.ps1', 'Iniciar-Strata.bat',
   'extensions/strata-compaction/index.ts',
   'extensions/strata-compaction/adapter.ts',
   'extensions/strata-compaction/core.ts',

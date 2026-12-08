@@ -1,7 +1,9 @@
 import { summarizeBounded } from './core.ts';
 
 const PROVIDER = 'strata';
-const MODEL = 'qwen3.8-flash-next-iq3_xxs';
+// The Strata models served on 127.0.0.1:38181 (one at a time; the context window comes from the model registry).
+// Qwen3.8 IQ3_XXS stays listed so it works again if it is reinstalled.
+const MODELS = new Set(['qwen3.8-flash-next-iq3_xxs', 'qwen4-35b-a3b-compact', 'qwen4-35b-a3b-ud-q4_k_xl']);
 
 function checkAbort(signal) {
   signal?.throwIfAborted();
@@ -143,7 +145,7 @@ export function registerStrataCompaction(pi, {
     let stage = 'preparation';
     try {
       const selected = ctx.model;
-      if (selected?.provider !== PROVIDER || selected.id !== MODEL) return undefined;
+      if (selected?.provider !== PROVIDER || !MODELS.has(selected.id)) return undefined;
       checkAbort(event.signal);
       stage = 'snapshot';
       const model = structuredClone(selected);

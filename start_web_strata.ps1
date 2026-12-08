@@ -1,11 +1,15 @@
-# Default context: 131072 tokens (128K).
+# Context: at least 131072 tokens (128K); a run config below that is raised to 131072, more (e.g. 262144) is kept.
 # Starts Strata and opens its web app, or opens an already running Strata without loading another model.
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_web_strata.ps1
 # PreferredPort defaults to the configured model port. For configured ports above 8099,
 # the implicit maximum follows that port; an explicit MaxPort remains authoritative.
 [CmdletBinding()]
+# -Model picks the model: qwen4-ud (Qwen4 UD-Q4_K_XL, default: best measured quality and long-prompt speed,
+# reads pictures) or qwen4-compact (Qwen4 Compact, fastest short replies). qwen38 (Qwen3.8 IQ3_XXS) is hidden:
+# its model was removed from this PC; it works again after reinstalling it.
 param(
     [string]$StrataRoot,
+    [ValidateSet('qwen38', 'qwen4-compact', 'qwen4-ud')][string]$Model = 'qwen4-ud',
     [ValidateRange(1024, 65535)][int]$PreferredPort = 8080,
     [ValidateRange(1024, 65535)][int]$MaxPort = 8099,
     [switch]$NoBrowser
@@ -155,8 +159,27 @@ function ConvertTo-StrataCmdPath {
     return '"' + $Path + '"'
 }
 
+function Resolve-StrataModelProfile {
+    # Strata 0.2.x keeps its configs, start scripts and .venv in <Strata>\terminal; older checkouts in <Strata>.
+    param([string]$StrataRoot, [string]$Model)
+    $install = Join-Path $StrataRoot 'terminal'
+    if (-not (Test-Path -LiteralPath (Join-Path $install 'serve\server.py'))) { $install = $StrataRoot }
+    $profiles = @{
+        'qwen38'         = @('Qwen3.8 IQ3_XXS', 'iq3_xxs')
+        'qwen4-compact'  = @('Qwen4 Compact', 'qwen4-35b-a3b-compact')
+        'qwen4-ud'       = @('Qwen4 UD-Q4_K_XL', 'qwen4-35b-a3b-ud-q4_k_xl')
+    }
+    $label, $stem = $profiles[$Model]
+    return [pscustomobject]@{
+        Root = $install; Label = $label
+        Batch = (Join-Path $install ('run-' + $stem + '.bat'))
+        Config = (Join-Path $install ('strata-' + $stem + '.json'))
+        Python = (Join-Path $install '.venv\Scripts\python.exe')
+    }
+}
+
 function Invoke-StrataOwnedServer {
-    param([string]$Command, [string]$WorkingDirectory, [int]$Port, [string]$LogPath,
+    param([string]$Label = 'IQ3_XXS', [string]$Command, [string]$WorkingDirectory, [int]$Port, [string]$LogPath,
           [switch]$OpenBrowser, [int]$StartupTimeoutSeconds = 900)
     $cmdPath = ConvertTo-StrataCmdPath -Path $env:ComSpec
     $quotedLog = ConvertTo-StrataCmdPath -Path $LogPath
@@ -164,7 +187,7 @@ function Invoke-StrataOwnedServer {
     $owned = $null
     try {
         $owned = [StrataLauncher.OwnedProcess]::new($commandLine, $WorkingDirectory)
-        Write-Host "Cargando IQ3_XXS. URL: http://127.0.0.1:$Port"
+        Write-Host "Cargando $Label. URL: http://127.0.0.1:$Port"
         Write-Host "Registro: $LogPath"
         Write-Host 'Ctrl+C o cerrar esta consola detiene este servidor y su modelo.'
         $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
@@ -198,9 +221,16 @@ function Invoke-StrataOwnedServer {
 function Set-StrataDefaultContext {
     param([string]$ConfigPath)
     $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+    # Qwen3.8 (strata.exe) reads --max-context; the Qwen4 q4-lite engine reads --max-ctx.
     $index = [Array]::IndexOf([object[]]$config.args, '--max-context')
-    if ($index -lt 0) { throw "Falta --max-context en $ConfigPath" }
-    if ([string]$config.args[$index + 1] -ne '131072') {
+    if ($index -lt 0) { $index = [Array]::IndexOf([object[]]$config.args, '--max-ctx') }
+    if ($index -lt 0) { throw "Falta --max-context o --max-ctx en $ConfigPath" }
+    # At least 131072: a smaller (or non-numeric) value is raised to 131072 with a backup; 131072 or more
+    # (e.g. 262144) is kept and the file is not rewritten.
+    $current = [long]0
+    $isNumber = [long]::TryParse([string]$config.args[$index + 1], [Globalization.NumberStyles]::None,
+        [Globalization.CultureInfo]::InvariantCulture, [ref]$current)
+    if (-not $isNumber -or $current -lt 131072) {
         $backup = $ConfigPath + '.before-launcher-128k.bak'
         if (-not (Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $ConfigPath -Destination $backup }
         $config.args[$index + 1] = '131072'
@@ -211,8 +241,9 @@ function Set-StrataDefaultContext {
 }
 
 if ($MaxPort -lt $PreferredPort) { throw 'MaxPort debe ser igual o mayor que PreferredPort.' }
-$python = Join-Path $StrataRoot '.venv\Scripts\python.exe'
-$config = Join-Path $StrataRoot 'strata-iq3_xxs.json'
+$modelProfile = Resolve-StrataModelProfile -StrataRoot $StrataRoot -Model $Model
+$python = $modelProfile.Python
+$config = $modelProfile.Config
 foreach ($file in @($python, $config)) {
     if (-not (Test-Path -LiteralPath $file)) { throw "No se encontro $file" }
 }
@@ -230,8 +261,12 @@ for ($candidate = $PreferredPort; $candidate -le $MaxPort; $candidate++) {
     if (-not (Test-StrataPortAvailable -Port $candidate)) {
         $health = Get-StrataHealth -Port $candidate
         if ($null -ne $health) {
-            if (-not $health.PSObject.Properties['max_context'] -or $health.max_context -ne 131072) {
-                throw 'Strata ya esta activo con otro contexto. Cierra la consola que lo inicio y vuelve a ejecutar este script para iniciar con 131072 tokens.'
+            if (-not $health.PSObject.Properties['max_context'] -or $health.max_context -lt 131072) {
+                throw 'Strata ya esta activo con otro contexto. Cierra la consola que lo inicio y vuelve a ejecutar este script para iniciar con al menos 131072 tokens.'
+            }
+            if ($modelConfig.PSObject.Properties['model_name'] -and $health.PSObject.Properties['model'] -and
+                [string]$health.model -ne [string]$modelConfig.model_name) {
+                throw "Strata ya esta activo con otro modelo ($($health.model)). Cierra la consola que lo inicio y vuelve a ejecutar este script con -Model $Model."
             }
             Write-Host "Strata ya esta activo: http://127.0.0.1:$candidate"
             Write-Host 'Se reutiliza ese servidor. Su cierre corresponde a la consola o proceso que lo inicio.'
@@ -247,4 +282,4 @@ New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
 $log = Join-Path $logDirectory ('web-' + $port + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
 $command = (ConvertTo-StrataCmdPath -Path $python) + ' -u -m serve.server --engine strata --config ' +
            (ConvertTo-StrataCmdPath -Path $config) + " --host 127.0.0.1 --port $port"
-Invoke-StrataOwnedServer -Command $command -WorkingDirectory $StrataRoot -Port $port -LogPath $log -OpenBrowser:(-not $NoBrowser)
+Invoke-StrataOwnedServer -Label $modelProfile.Label -Command $command -WorkingDirectory $modelProfile.Root -Port $port -LogPath $log -OpenBrowser:(-not $NoBrowser)

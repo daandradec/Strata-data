@@ -9,60 +9,96 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install\Instalar-Strata.ps
 No necesita PowerShell 7 ni instalar módulos de PowerShell. Git debe estar
 instalado. El fork prepara Python privado y las dependencias que falten.
 
+## Qué instala
+
+Dos perfiles fijos, ambos con contexto **131072 (128K)**, puerto **38181** y host
+`127.0.0.1`. Se usa un modelo a la vez; se elige al arrancar:
+
+| Perfil | Uso | Descarga aprox. | Requisito del perfil automático |
+| --- | --- | --- | --- |
+| Qwen3.8 IQ3_XXS (`qwen3.8-flash-next-iq3_xxs`) | calidad, predeterminado | ~76 GB | 60 GiB de RAM y GPU de 15.5 GiB de VRAM |
+| Qwen4 Compact (`qwen4-35b-a3b-compact`) | velocidad | ~34 GB | 32 GiB de RAM y GPU de 11.5 GiB de VRAM |
+
+Cada perfil se comprueba por separado (IQ3_XXS primero, luego Compact). Se
+instala cada perfil que supere su comprobación. Un perfil que no la supera, que
+falla al instalarse (se deshace) o cuya configuración fue personalizada a mano
+(no se toca) se informa como omitido con su motivo, y el otro perfil sigue. El
+instalador solo falla si **ningún** perfil queda instalado. Una configuración
+sin `host` vale como `127.0.0.1`: es lo que usa el servidor por defecto.
+
 ## Qué hace
 
-1. Obtiene `https://github.com/daandradec/Strata`, rama
-   `strata-local-installation`, en una carpeta hermana llamada `Strata`.
+1. Obtiene `https://github.com/daandradec/Strata`, rama `qwen4-local`
+   (Strata 0.2.x), en una carpeta hermana llamada `Strata`.
 2. Valida el repositorio existente; no hace reset, limpieza forzada ni descarta
    cambios. Solo cambia/adelanta una rama existente si el checkout está limpio y
-   necesita el protocolo de instalación. Los adelantos son `--ff-only`.
-3. Prepara Python con `START-HERE.bat --help`; esto no instala el modelo ni llama
-   al selector/migrador de datos. Luego usa el diagnóstico realmente read-only
-   `--bootstrap-check`, **no** el antiguo `--check`.
-4. Instala el perfil mediante `--bootstrap-install`: IQ3_XXS, contexto 131072,
-   puerto 38181, host 127.0.0.1, KV int8, sin visión, sin inicio automático.
-   No mueve datos de otras instalaciones ni cambia el registro global de rutas
-   de Strata. El instalador original calcula el espacio restante y reutiliza
-   descargas/preparaciones válidas; no se duplica el downloader.
-5. Comprueba rutas, configuración, engine, pack, tokenizer, MTP y que ambos GGUF
-   estén completos según su directorio de tensores. No hace inferencia: el
-   arranque real sigue siendo manual.
+   necesita el protocolo de instalación. Los adelantos son `--ff-only`. Los únicos
+   cambios locales admitidos son los archivos generados en `Strata\terminal\`.
+3. Prepara Python con `START-HERE.bat --help` (crea `Strata\terminal\.venv`); esto
+   no instala el modelo ni llama al selector/migrador de datos. Luego usa el
+   diagnóstico realmente read-only
+   `terminal\setup.py --bootstrap-check --data-dir <Strata-data> --bootstrap-model IQ3_XXS|Compact`
+   (protocolo 2), **no** el antiguo `--check`.
+4. Instala cada perfil aprobado mediante `--bootstrap-install` con el mismo
+   `--bootstrap-model`: KV int8, sin visión, sin inicio automático. No mueve datos
+   de otras instalaciones ni cambia el registro global de rutas de Strata. El
+   instalador del fork calcula el espacio restante y reutiliza descargas válidas.
+   Genera en `Strata\terminal\`: `strata-iq3_xxs.json`/`run-iq3_xxs.bat` y
+   `strata-qwen4-35b-a3b-compact.json`/`run-qwen4-35b-a3b-compact.bat`.
+5. Comprueba sin inferencia:
+   - IQ3_XXS: rutas, engine `terminal\engine\strata.exe`, pack, tokenizer, MTP y que
+     ambos GGUF estén completos según su directorio de tensores.
+   - Compact: engine `component:strata-q4-lite/strata-q4-lite` (componente de
+     Strata fuera del checkout), modelo, tabla PLE (Q8_0 o Q4) y MTP no vacíos en
+     `Strata-data\models\qwen4-35b-a3b`, tokenizer, `--max-ctx 131072`.
 
 El perfil automático es deliberadamente conservador: Windows x64, CPU AVX2,
-al menos 60 GiB de RAM física, una GPU discreta soportada de clase 20 GB o más
-(19.5 GiB reportados), controlador compatible y archivo de paginación adecuado.
+GPU discreta soportada, controlador compatible y archivo de paginación adecuado.
 No selecciona modos experimentales ni acepta advertencias de hardware a ciegas.
 Esto **no** es el mínimo universal de Strata; equipos menores pueden seguir la
 [instalación manual](../docs/manual-installation.md#otro-computador-windows).
-Los pesos de IQ3_XXS son aproximadamente 76 GB, más engine/dependencias/MTP.
+
+## Arrancar
+
+El instalador no inicia ningún modelo. Desde `Strata-data`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start_model_qwen.ps1 -Model qwen38         # Qwen3.8 IQ3_XXS
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start_model_qwen.ps1 -Model qwen4-compact  # Qwen4 Compact
+```
+
+`start_web_strata.ps1` acepta el mismo `-Model`.
 
 ## Gentle Shell es opcional
 
 Si existe `$HOME\.gentle-shell\agent`, el instalador pregunta una sola vez si se
-desea integrar este modelo. Por defecto la respuesta es no. No instala Gentle
+desea integrar los modelos. Por defecto la respuesta es no. No instala Gentle
 Shell ni toca autenticación o sesiones.
 
 - `-SinGentleShell`: no preguntar ni integrar.
 - `-IntegrarGentleShell`: consentimiento explícito para integrar sin preguntar.
 
 La integración conserva otros modelos, overrides y nivel global de pensamiento.
-Solo prepara el proveedor local, el modelo, la ruta real de la extensión,
-`reserveTokens=32768` y pensamiento `high` para ese modelo. Si el proveedor ya
-usa otra URL/autenticación, se detiene sin reemplazarlo. Los respaldos quedan
-dentro de `agent/.strata-install-backups/`, con la privacidad del perfil original,
-nunca en este repositorio público. Después usar `/reload` o una sesión nueva.
+Solo prepara el proveedor local `strata`, los modelos `qwen3.8-flash-next-iq3_xxs`
+y `qwen4-35b-a3b-compact` (ventana 131072, `maxTokens` 8192), la ruta real de la
+extensión, `reserveTokens=32768` y pensamiento `high` para ambos. Si el proveedor o
+un modelo ya usa otra URL/autenticación, se detiene sin reemplazarlo. Los respaldos
+quedan dentro de `agent/.strata-install-backups/`, con la privacidad del perfil
+original, nunca en este repositorio público. Después usar `/reload` o una sesión nueva.
 
 ## Repetir y resolver errores
 
-Se puede ejecutar otra vez: valida y reutiliza una instalación completa, o repara
+Se puede ejecutar otra vez: valida y reutiliza cada perfil completo, o repara
 archivos propios sin volver a descargar lo válido. Una configuración modificada
 por el usuario no se reemplaza para reparar. Los recibos y registros quedan en
 `Strata-data/.install-state/`, ignorado por Git. Los archivos originales de
 configuración se respaldan y restauran si la instalación no termina bien. Un
-journal registra los hashes previstos **antes** de escribirlos: después de un
-cierre abrupto se recuperan solo cambios demostrablemente propios. Si encuentra
-una edición personal posterior, se detiene conservándola en lugar de adivinar.
-El `.bak` histórico del fork no se modifica.
+journal (protocolo 2: `fork_dir` es la raíz del checkout `Strata`, los archivos
+viven en `Strata\terminal\`) registra los hashes previstos **antes** de
+escribirlos: después de un cierre abrupto se recuperan solo cambios
+demostrablemente propios. Si encuentra una edición personal posterior, se detiene
+conservándola en lugar de adivinar. Un journal del instalador anterior
+(protocolo 1) no se recupera automáticamente; sus respaldos se conservan.
 
 La consola contiene todo su árbol de procesos en un Windows Job Object. Cerrarla
 detiene sus propios instaladores; no mata servidores ajenos. No ejecutar dos
@@ -87,4 +123,5 @@ node --test tests/repository.test.mjs extensions/strata-compaction/*.test.mjs
 Las pruebas usan repositorios temporales, hardware/instaladores ficticios y
 servidores de prueba. No descargan pesos ni alteran la instalación real. La
 prueba completa ejecuta el PS y worker reales dos veces contra un fork ficticio
-y comprueba que solo se instala una vez. GitHub Actions permanece deshabilitado.
+(con la disposición `terminal\` y ambos perfiles) y comprueba que cada perfil se
+instala una sola vez. GitHub Actions permanece deshabilitado.

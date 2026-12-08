@@ -1,7 +1,7 @@
 # Strata bounded compaction hook
 
 This local Pi extension replaces manual and automatic compaction only for
-**`strata/qwen3.8-flash-next-iq3_xxs`**. It uses the [bounded core](core.README.md)
+**`strata/qwen3.8-flash-next-iq3_xxs`** and **`strata/qwen4-35b-a3b-compact`**. It uses the [bounded core](core.README.md)
 so an oversized conversation, individual message, tool argument, tool result or
 previous summary cannot create an unbudgeted summary request. Other models keep
 native behavior without counting, authentication or generation calls.
