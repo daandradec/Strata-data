@@ -1,5 +1,5 @@
 # Context: at least 131072 tokens (128K); a run config below that is raised to 131072, more (e.g. 262144) is kept.
-# Starts the API/model through the model's run-*.bat without opening a browser.
+# Starts the API/model of an installed model (its run-*.bat must exist) without opening a browser.
 # -Model picks the model: qwen4-ud (Qwen4 UD-Q4_K_XL, default: best measured quality and long-prompt speed,
 # reads pictures) or qwen4-compact (Qwen4 Compact, fastest short replies). qwen38 (Qwen3.8 IQ3_XXS) is hidden:
 # its model was removed from this PC; it works again after reinstalling it.
@@ -323,5 +323,8 @@ Set-StrataDefaultContext -ConfigPath $modelProfile.Config
 $logDirectory = Join-Path $PSScriptRoot 'logs'
 New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
 $log = Join-Path $logDirectory ('model-' + $modelPort + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
-$command = ConvertTo-StrataCmdPath -Path $batch
+# The run-*.bat that setup writes passes --open; this launcher never opens the browser (start_web_strata.ps1 does),
+# so it starts the same server directly. The .bat stays the sign that the model is installed.
+$command = (ConvertTo-StrataCmdPath -Path $modelProfile.Python) + ' -u -m serve.server --engine strata --config ' +
+           (ConvertTo-StrataCmdPath -Path $modelProfile.Config) + " --host 127.0.0.1 --port $modelPort"
 Invoke-StrataOwnedServer -Command $command -WorkingDirectory $modelProfile.Root -Port $modelPort -LogPath $log -Label $modelProfile.Label

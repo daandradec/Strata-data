@@ -271,6 +271,20 @@ class LauncherTests(unittest.TestCase):
                     backup = Path(str(config) + ".before-launcher-128k.bak")
                     self.assertEqual(backup.read_bytes(), before)
 
+    def test_model_launcher_starts_the_server_without_the_start_scripts_open_flag(self):
+        # setup writes run-*.bat with --open; only start_web_strata.ps1 may open the browser.
+        shutil.rmtree(self.root / "terminal", ignore_errors=True)
+        self.compact_config("131072")
+        (self.root / "terminal/run-qwen4-35b-a3b-compact.bat").write_bytes(
+            b"@echo BAT-RAN-WITH-OPEN\r\n@exit /b 97\r\n")
+        result = self.invoke("-Model qwen4-compact", main=True, sibling_layout=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(result.stderr.startswith("El servidor termino antes de lo esperado."), result.stderr)
+        logs = sorted((self.data / "logs").glob("model-*.log"))
+        self.assertEqual(len(logs), 1)
+        text = logs[0].read_text(errors="replace")
+        self.assertNotIn("BAT-RAN-WITH-OPEN", text + result.stdout)
+
     def test_compact_cold_start_keeps_a_context_of_128k_or_more_byte_identical(self):
         for main in (True, False):
             for ctx in ("131072", "262144"):
