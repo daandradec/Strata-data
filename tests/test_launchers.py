@@ -501,7 +501,8 @@ class LauncherTests(unittest.TestCase):
         for stale in (False, True):
             with self.subTest(stale=stale):
                 self.assertEqual(self.chat_settings_round('{"a": 1}', '{"a": 2}', stale=stale), ('{"a": 2}', ""))
-                self.assertEqual(self.chat_settings_round('{"a": 1}', None, stale=stale), (None, ""))
+                # A missing copy is never read as a deletion: the copy may have failed or %TEMP% been cleaned.
+                self.assertEqual(self.chat_settings_round('{"a": 1}', None, stale=stale), ('{"a": 1}', ""))
                 self.assertEqual(self.chat_settings_round(None, '{"b": 1}', stale=stale), ('{"b": 1}', ""))
                 self.assertEqual(self.chat_settings_round(None, None, stale=stale), (None, ""))
 

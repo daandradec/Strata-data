@@ -299,7 +299,10 @@ function Sync-StrataAutoFitChatSettings {
             $saved = ($real -replace '\.json$', '') + '.autofit-' + $origin.owner + '.json'
             Copy-Item -LiteralPath $temp -Destination $saved -Force -ErrorAction Stop
             Write-Host ('Aviso: ' + $real + ' cambio durante este arranque; no lo sobrescribo. Los ajustes del Chat de este arranque quedan en ' + $saved + '.')
-        } elseif ($null -eq $now) { Remove-Item -LiteralPath $real -Force -ErrorAction Stop }
+        } elseif ($null -eq $now) {
+            # A missing copy is never read as a deletion: the copy may have failed or %TEMP% been cleaned.
+            return
+        }
         else {
             Copy-Item -LiteralPath $temp -Destination ($real + '.autofit-' + $origin.owner + '.tmp') -Force -ErrorAction Stop
             Move-Item -LiteralPath ($real + '.autofit-' + $origin.owner + '.tmp') -Destination $real -Force -ErrorAction Stop
