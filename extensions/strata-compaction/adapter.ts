@@ -4,6 +4,57 @@ const PROVIDER = 'strata';
 // The Strata models served on 127.0.0.1:38181 (one at a time; the context window comes from the model registry).
 // Qwen3.8 IQ3_XXS stays listed so it works again if it is reinstalled.
 const MODELS = new Set(['qwen3.8-flash-next-iq3_xxs', 'qwen4-35b-a3b-compact', 'qwen4-35b-a3b-ud-q4_k_xl']);
+// Pi does not expose settings to extensions: this matches every Strata compaction.modelOverrides
+// reserveTokens in settings.fragment.json. Keep both in sync.
+export const STRATA_RESERVE_TOKENS = 32768;
+
+const isStrataModel = model => model?.provider === PROVIDER && MODELS.has(model.id);
+
+/** Health URL of a Strata server: baseUrl without its trailing /v1, plus /health. */
+function healthUrl(baseUrl) {
+  const url = new URL(baseUrl);
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Health endpoint must use HTTP(S).');
+  url.pathname = `${url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '')}/health`;
+  url.search = ''; url.hash = '';
+  return url;
+}
+
+/**
+ * Returns `serverMaxContext(model)`: the running server's reported max_context for a Strata model,
+ * or undefined for other models and on any error, timeout or invalid value. Never throws.
+ * Results (including failures) are cached per model and base URL for `cacheMs`.
+ */
+export function createServerContextProbe({ fetch = globalThis.fetch, timeoutMs = 2000, cacheMs = 30000,
+  now = Date.now } = {}) {
+  const cache = new Map();
+  return async function serverMaxContext(model) {
+    try {
+      if (!isStrataModel(model)) return undefined;
+      const key = `${model.provider}/${model.id}@${model.baseUrl}`;
+      const hit = cache.get(key);
+      if (hit && now() - hit.at < cacheMs) return hit.value;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error('Health request timed out.')), timeoutMs);
+      let value;
+      try {
+        const response = await fetch(healthUrl(model.baseUrl), { method: 'GET', signal: controller.signal });
+        controller.signal.throwIfAborted();
+        if (response?.ok) {
+          const max = (await response.json())?.max_context;
+          controller.signal.throwIfAborted();
+          if (Number.isSafeInteger(max) && max > 0) value = max;
+        }
+      } catch { value = undefined; } finally { clearTimeout(timer); }
+      cache.set(key, { at: now(), value });
+      return value;
+    } catch { return undefined; }
+  };
+}
+
+/** The smaller of the registry window and a valid server window. */
+function effectiveContextWindow(registryWindow, serverMax) {
+  return Number.isSafeInteger(serverMax) && serverMax > 0 && serverMax < registryWindow ? serverMax : registryWindow;
+}
 
 function checkAbort(signal) {
   signal?.throwIfAborted();
@@ -139,13 +190,40 @@ async function countPrompt(context, { model, auth, fetch, signal, timeoutMs }) {
 /** Register one shared manual/automatic hook. All I/O is request-local. */
 export function registerStrataCompaction(pi, {
   convertToLlm, serializeConversation, getLatestCompactionEntry,
-  fetch = globalThis.fetch, countTimeoutMs = 15000,
+  fetch = globalThis.fetch, countTimeoutMs = 15000, healthTimeoutMs = 2000, healthCacheMs = 30000, now = Date.now,
 }) {
+  const serverMaxContext = createServerContextProbe({ fetch, timeoutMs: healthTimeoutMs, cacheMs: healthCacheMs, now });
+  let compacting = false;
+
+  // Pi's own threshold uses the registry window. When the running server reports a smaller
+  // one, compact once the session is idle and above that window minus the Strata reserve.
+  // agent_settled (not turn_end): ctx.compact() aborts any active run first.
+  pi.on('agent_settled', async (_event, ctx) => {
+    try {
+      const model = ctx.model;
+      if (!isStrataModel(model) || compacting) return undefined;
+      const tokens = ctx.getContextUsage?.()?.tokens;
+      if (!Number.isFinite(tokens)) return undefined;
+      const serverMax = await serverMaxContext(model);
+      if (serverMax === undefined || serverMax >= model.contextWindow || serverMax <= STRATA_RESERVE_TOKENS) return undefined;
+      if (compacting || tokens <= serverMax - STRATA_RESERVE_TOKENS) return undefined;
+      compacting = true;
+      try {
+        ctx.ui?.notify?.(`Strata server context is ${serverMax} tokens (registry ${model.contextWindow}); `
+          + `compacting at ${tokens} tokens.`, 'info');
+      } catch { /* Notification is optional. */ }
+      try {
+        ctx.compact({ onComplete: () => { compacting = false; }, onError: () => { compacting = false; } });
+      } catch { compacting = false; }
+    } catch { /* Never throw into Pi. */ }
+    return undefined;
+  });
+
   return pi.on('session_before_compact', async (event, ctx) => {
     let stage = 'preparation';
     try {
       const selected = ctx.model;
-      if (selected?.provider !== PROVIDER || !MODELS.has(selected.id)) return undefined;
+      if (!isStrataModel(selected)) return undefined;
       checkAbort(event.signal);
       stage = 'snapshot';
       const model = structuredClone(selected);
@@ -162,9 +240,12 @@ export function registerStrataCompaction(pi, {
       checkAbort(signal);
       if (!auth.ok) throw new Error('Strata request authentication is unavailable.');
       stage = 'budget';
+      const serverMax = await serverMaxContext(model);
+      checkAbort(signal);
       const result = await summarizeBounded({
         parts, previousSummary: preparation.previousSummary, customInstructions: event.customInstructions, signal,
-        contextWindow: model.contextWindow, maxOutputTokens: Math.min(8192, model.maxTokens),
+        contextWindow: effectiveContextWindow(model.contextWindow, serverMax),
+        maxOutputTokens: Math.min(8192, model.maxTokens),
         countTokens: (context, { signal }) => {
           stage = 'count';
           return countPrompt(context, { model, auth, fetch, signal, timeoutMs: countTimeoutMs });

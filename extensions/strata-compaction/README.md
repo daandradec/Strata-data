@@ -16,6 +16,16 @@ The exact-model reserve is **32768**, so automatic compaction triggers above
 only summary requests disable thinking. Installed packages and existing session
 records were not edited.
 
+The launchers may start the server with less context than the registry (for
+example 196608 or 131072 instead of 262144 when memory is short). For the Strata
+models only, the hook reads `max_context` from the running server (`baseUrl`
+without `/v1` + `/health`, 2-second timeout, cached 30 seconds per model) and
+uses the smaller window for the summary budget. After each settled agent run
+(`agent_settled`, because `ctx.compact()` aborts an active run) it calls
+`ctx.compact()` once when the context exceeds that server window minus 32768
+(the reserve in `settings.fragment.json`). An unavailable or invalid health
+response, or a server window at least as large as the registry, changes nothing.
+
 `settings.fragment.json` shows the two intended settings. Merge its model override
 and extension entry into existing settings; never replace unrelated overrides or
 extension entries. To disable this integration, remove only this extension entry

@@ -15,9 +15,13 @@ const serializeConversation = messages => messages.map(message => {
 }).join('\n\n');
 const getLatestCompactionEntry = entries => entries.findLast(e => e.type === 'compaction');
 
-function harness({ complete, fetchImpl, timeout = 1000 } = {}) {
+// Health probe responses: an object is returned as JSON, a function receives (url, options).
+const healthReply = health => async (url, options) => typeof health === 'function' ? health(url, options)
+  : { ok: true, status: 200, json: async () => health };
+
+function harness({ complete, fetchImpl, timeout = 1000, health = { status: 'ok' } } = {}) {
   let hook;
-  const counts = [], calls = [], notifications = [], converted = [];
+  const counts = [], calls = [], notifications = [], converted = [], healthCalls = [];
   const controller = new AbortController();
   const event = { reason: 'manual', signal: controller.signal, customInstructions: 'Keep decisions.',
     branchEntries: [
@@ -52,16 +56,41 @@ function harness({ complete, fetchImpl, timeout = 1000 } = {}) {
       },
     } };
   registerStrataCompaction({ on(name, callback) {
-    assert.equal(name, 'session_before_compact'); assert.equal(hook, undefined); hook = callback;
+    if (name !== 'session_before_compact') return;
+    assert.equal(hook, undefined); hook = callback;
   } }, { convertToLlm: messages => { converted.push(messages); return messages; },
-    serializeConversation, getLatestCompactionEntry, countTimeoutMs: timeout,
+    serializeConversation, getLatestCompactionEntry, countTimeoutMs: timeout, healthTimeoutMs: 20,
     fetch: async (url, options) => {
+      if (String(url).endsWith('/health')) {
+        healthCalls.push({ url: String(url), options }); return healthReply(health)(url, options);
+      }
       const body = JSON.parse(options.body); counts.push({ url: String(url), options, body });
       if (fetchImpl) return fetchImpl(url, options, body);
       return { ok: true, json: async () => ({ input_tokens: body.system.length + body.messages[0].content.length }) };
     } });
-  return { event, ctx, model, counts, calls, converted, notifications, controller,
+  return { event, ctx, model, counts, calls, converted, notifications, controller, healthCalls,
     get authCalls() { return authCalls; }, run: () => hook(event, ctx) };
+}
+
+// agent_settled harness: registry window 262144, fake health and a recording ctx.compact.
+function settledHarness({ health = { max_context: 131072 }, tokens = 98305, model, timeout = 20, now } = {}) {
+  const hooks = new Map(), healthCalls = [], compacts = [], notifications = [], otherFetches = [];
+  const ctx = { model: model ?? { provider: 'strata', id: 'qwen4-35b-a3b-ud-q4_k_xl', api: 'openai-completions',
+      baseUrl: 'http://127.0.0.1:38181/v1', contextWindow: 262144, maxTokens: 32768 },
+    hasUI: true, ui: { notify: (...args) => notifications.push(args) },
+    getContextUsage: () => ({ tokens: h.tokens, contextWindow: 262144, percent: null }),
+    compact: options => { compacts.push(options); } };
+  registerStrataCompaction({ on(name, callback) {
+    assert.equal(hooks.has(name), false); hooks.set(name, callback);
+  } }, { convertToLlm: m => m, serializeConversation, getLatestCompactionEntry, healthTimeoutMs: timeout,
+    ...(now ? { now } : {}),
+    fetch: async (url, options) => {
+      if (!String(url).endsWith('/health')) { otherFetches.push(String(url)); throw new Error('unexpected'); }
+      healthCalls.push({ url: String(url), options }); return healthReply(health)(url, options);
+    } });
+  const h = { tokens, ctx, hooks, healthCalls, compacts, notifications, otherFetches,
+    settle: () => hooks.get('agent_settled')({ type: 'agent_settled', aborted: false }, ctx) };
+  return h;
 }
 
 test('manual and automatic use one hook, retain native metadata and cumulative hook file tracking', async t => {
@@ -143,6 +172,7 @@ test('unrelated providers and model IDs are strict no-ops, even without preparat
     assert.equal(await h.run(), undefined);
     assert.equal(h.counts.length, 0); assert.equal(h.calls.length, 0); assert.equal(h.authCalls, 0);
     assert.equal(h.notifications.length, 0); assert.equal(h.converted.length, 0);
+    assert.equal(h.healthCalls.length, 0);
   }
 });
 
@@ -250,6 +280,144 @@ test('cancellation reports a safe cause and stage without exposing private diagn
     assert.ok(!JSON.stringify(h.notifications).includes('C:/private'));
     assert.equal(h.calls.length, ['generation', 'length', 'empty', 'non-text'].includes(failure) ? 1 : 0);
   });
+});
+
+test('summary budget uses the server window only when it is smaller than the registry window', async t => {
+  const chunked = async (registry, health) => {
+    const h = harness({ health });
+    h.model.contextWindow = registry; h.model.maxTokens = 32;
+    h.event.preparation.messagesToSummarize = [user('x'.repeat(3000))];
+    const result = await h.run();
+    assert.ok(result?.compaction, JSON.stringify(h.notifications));
+    return h;
+  };
+  await t.test('smaller server window splits the source', async () => {
+    const h = await chunked(131072, { max_context: 4700 });
+    assert.ok(h.calls.length > 1);
+    assert.deepEqual(h.healthCalls.map(c => c.url), ['https://strata.invalid/custom/health']);
+    assert.equal(h.healthCalls[0].options.method, 'GET');
+  });
+  await t.test('registry window alone fits in one call', async () => {
+    assert.equal((await chunked(131072, { status: 'ok' })).calls.length, 1);
+  });
+  await t.test('a larger server window never raises the registry window', async () => {
+    assert.ok((await chunked(4700, { max_context: 1000000 })).calls.length > 1);
+  });
+  await t.test('a server window too small for the prompt cancels with the budget code', async () => {
+    const h = harness({ health: { max_context: 4096 } });
+    assert.deepEqual(await h.run(), { cancel: true });
+    assert.equal(h.calls.length, 0);
+    assert.match(h.notifications[0][0], /\[PROMPT_BUDGET\] at budget/);
+  });
+});
+
+test('health failures, timeouts and invalid values keep the registry window', async t => {
+  const failures = {
+    http: async () => ({ ok: false, status: 503, json: async () => ({ max_context: 4700 }) }),
+    network: async () => { throw new Error('offline'); },
+    timeout: (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    }),
+    json: async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('bad'); } }),
+    zero: { max_context: 0 }, negative: { max_context: -1 }, fraction: { max_context: 4700.5 },
+    string: { max_context: '4700' }, missing: { status: 'ok' }, null: null,
+  };
+  for (const [name, health] of Object.entries(failures)) await t.test(name, async () => {
+    const h = harness({ health });
+    h.model.maxTokens = 32;
+    h.event.preparation.messagesToSummarize = [user('x'.repeat(3000))];
+    const result = await h.run();
+    assert.ok(result?.compaction, JSON.stringify(h.notifications));
+    assert.equal(h.calls.length, 1); assert.equal(h.healthCalls.length, 1);
+    assert.deepEqual(h.notifications, []);
+  });
+});
+
+test('proactive compaction fires once above the server threshold and not at or below it', async () => {
+  const h = settledHarness({ tokens: 131072 - 32768 });
+  assert.equal(await h.settle(), undefined);
+  assert.equal(h.compacts.length, 0); assert.deepEqual(h.notifications, []);
+  assert.deepEqual(h.healthCalls.map(c => c.url), ['http://127.0.0.1:38181/health']);
+  h.tokens = 131072 - 32768 + 1;
+  await h.settle();
+  assert.equal(h.compacts.length, 1);
+  assert.deepEqual(h.notifications, [[
+    'Strata server context is 131072 tokens (registry 262144); compacting at 98305 tokens.', 'info']]);
+  await h.settle();
+  assert.equal(h.compacts.length, 1, 'no re-entrant compaction while one is running');
+  h.compacts[0].onComplete({});
+  h.tokens = 20000;
+  await h.settle();
+  assert.equal(h.compacts.length, 1);
+  h.tokens = 120000;
+  await h.settle();
+  assert.equal(h.compacts.length, 2, 'a finished compaction allows the next one');
+  h.compacts[1].onError(new Error('failed'));
+  await h.settle();
+  assert.equal(h.compacts.length, 3, 'a failed compaction also releases the guard');
+  assert.equal(h.healthCalls.length, 1, 'health is cached per model');
+  assert.deepEqual(h.otherFetches, []);
+});
+
+test('no proactive compaction when the server window is not smaller than the registry window', async () => {
+  for (const max_context of [262144, 300000]) {
+    const h = settledHarness({ health: { max_context }, tokens: 250000 });
+    await h.settle();
+    assert.equal(h.compacts.length, 0); assert.deepEqual(h.notifications, []);
+  }
+});
+
+test('proactive trigger is a no-op when health is unavailable or usage is unknown', async t => {
+  const cases = {
+    http: async () => ({ ok: false, status: 500 }),
+    network: async () => { throw new Error('offline'); },
+    timeout: (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    }),
+    invalid: { max_context: 'big' },
+  };
+  for (const [name, health] of Object.entries(cases)) await t.test(name, async () => {
+    const h = settledHarness({ health, tokens: 250000 });
+    assert.equal(await h.settle(), undefined);
+    assert.equal(h.compacts.length, 0); assert.deepEqual(h.notifications, []);
+    assert.equal(h.healthCalls.length, 1);
+  });
+  await t.test('unknown tokens skip the health request', async () => {
+    const h = settledHarness({ tokens: null });
+    await h.settle();
+    assert.equal(h.compacts.length, 0); assert.equal(h.healthCalls.length, 0);
+  });
+  await t.test('throwing context helpers never escape', async () => {
+    const h = settledHarness();
+    h.ctx.getContextUsage = () => { throw new Error('boom'); };
+    assert.equal(await h.settle(), undefined);
+    const compactThrows = settledHarness();
+    compactThrows.ctx.compact = () => { throw new Error('boom'); };
+    assert.equal(await compactThrows.settle(), undefined);
+    compactThrows.ctx.compact = options => { compactThrows.compacts.push(options); };
+    await compactThrows.settle();
+    assert.equal(compactThrows.compacts.length, 1, 'a synchronous compact failure releases the guard');
+  });
+});
+
+test('proactive trigger is a strict no-op for other providers and models', async () => {
+  for (const model of [undefined, { provider: 'other', id: 'qwen4-35b-a3b-ud-q4_k_xl', contextWindow: 262144 },
+    { provider: 'strata', id: 'different', contextWindow: 262144 }]) {
+    const h = settledHarness({ model, tokens: 250000 });
+    if (!model) h.ctx.model = undefined;
+    assert.equal(await h.settle(), undefined);
+    assert.equal(h.compacts.length, 0); assert.equal(h.healthCalls.length, 0); assert.deepEqual(h.notifications, []);
+  }
+});
+
+test('the health cache expires so a restarted server is measured again', async () => {
+  let clock = 0;
+  const h = settledHarness({ tokens: 1000, now: () => clock });
+  await h.settle(); await h.settle();
+  assert.equal(h.healthCalls.length, 1);
+  clock = 60000;
+  await h.settle();
+  assert.equal(h.healthCalls.length, 2);
 });
 
 test('first compaction without a previous checkpoint succeeds and preserves current files', async () => {
