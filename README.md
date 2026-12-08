@@ -56,6 +56,16 @@ Desde una terminal, `-Model qwen4-ud` o `-Model qwen4-compact` eligen sin ventan
 `-Model` se inicia Qwen4 UD-Q4_K_XL. El contexto es de al menos 128K (131072 tokens): si la
 configuración tiene menos, se sube a 131072; si tiene más (por ejemplo 262144), se respeta.
 
+**Ajuste a la memoria libre.** Antes de iniciar Qwen4, ambos lanzadores miden la VRAM libre
+(`nvidia-smi`) y la RAM disponible, dejando 6 GB de RAM y 1.5 GB de VRAM para Windows y tus
+programas. Si todo cabe, arranca igual que siempre (`Memoria suficiente: ...`). Si no, prueba de
+mayor a menor: el contexto configurado con sus conversaciones, luego 1 conversación con 262144,
+196608 y 131072 tokens, y arranca con lo primero que quepa (`Memoria justa: ...`). Esos cambios van
+en una copia temporal de la configuración que se borra al cerrar; tu archivo de configuración no se
+toca. Si ni 131072 tokens con 1 conversación caben, **no arranca** y dice cuánta RAM o VRAM falta y
+qué cerrar (Docker Desktop/WSL, navegadores, programas que usen la tarjeta gráfica). Sin
+`nvidia-smi` arranca con la configuración tal cual y lo avisa.
+
 Qwen3.8 IQ3_XXS se borró de este PC, pero su código sigue aquí: tras volver a instalarlo
 (`Instalar-Strata.ps1 -Modelo qwen38`), `-Model qwen38` funciona otra vez. Sin el modelo instalado,
 indica qué archivo falta.
