@@ -1,12 +1,13 @@
-# Default context: 131072 tokens (128K).
+# Context: at least 131072 tokens (128K); a run config below that is raised to 131072, more (e.g. 262144) is kept.
 # Starts the API/model through the model's run-*.bat without opening a browser.
-# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, default), qwen4-compact (Qwen4 Compact, fastest short replies)
-# or qwen4-ud (Qwen4 UD-Q4_K_XL: best measured quality and long-prompt speed, reads pictures).
+# -Model picks the model: qwen4-ud (Qwen4 UD-Q4_K_XL, default: best measured quality and long-prompt speed,
+# reads pictures) or qwen4-compact (Qwen4 Compact, fastest short replies). qwen38 (Qwen3.8 IQ3_XXS) is hidden:
+# its model was removed from this PC; it works again after reinstalling it.
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_model_qwen.ps1 -Model qwen4-compact
 # Right click > Run with PowerShell, Iniciar-Strata.bat or -Choose show a window to pick the model instead.
 [CmdletBinding()]
 param([string]$StrataRoot,
-      [ValidateSet('qwen38', 'qwen4-compact', 'qwen4-ud')][string]$Model = 'qwen38',
+      [ValidateSet('qwen38', 'qwen4-compact', 'qwen4-ud')][string]$Model = 'qwen4-ud',
       [switch]$Choose,
       [Parameter(DontShow=$true)][switch]$FunctionsOnly)
 $ErrorActionPreference = 'Stop'
@@ -220,7 +221,12 @@ function Set-StrataDefaultContext {
     $index = [Array]::IndexOf([object[]]$config.args, '--max-context')
     if ($index -lt 0) { $index = [Array]::IndexOf([object[]]$config.args, '--max-ctx') }
     if ($index -lt 0) { throw "Falta --max-context o --max-ctx en $ConfigPath" }
-    if ([string]$config.args[$index + 1] -ne '131072') {
+    # At least 131072: a smaller (or non-numeric) value is raised to 131072 with a backup; 131072 or more
+    # (e.g. 262144) is kept and the file is not rewritten.
+    $current = [long]0
+    $isNumber = [long]::TryParse([string]$config.args[$index + 1], [Globalization.NumberStyles]::None,
+        [Globalization.CultureInfo]::InvariantCulture, [ref]$current)
+    if (-not $isNumber -or $current -lt 131072) {
         $backup = $ConfigPath + '.before-launcher-128k.bak'
         if (-not (Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $ConfigPath -Destination $backup }
         $config.args[$index + 1] = '131072'
@@ -240,10 +246,10 @@ function Test-StrataPickerLaunch {
 
 function Get-StrataModelChoices {
     # The picker's buttons, in order; the first is the default (Enter).
+    # qwen38 is not offered (its model was removed); -Model qwen38 still works after reinstalling it.
     return @(
-        [pscustomobject]@{ Model = 'qwen38'; Text = 'Qwen3.8 IQ3_XXS - el actual por defecto' },
-        [pscustomobject]@{ Model = 'qwen4-compact'; Text = 'Qwen4 Compact - respuestas cortas al instante' },
-        [pscustomobject]@{ Model = 'qwen4-ud'; Text = 'Qwen4 UD-Q4_K_XL - mas calidad, lee imagenes' })
+        [pscustomobject]@{ Model = 'qwen4-ud'; Text = 'Qwen4 UD-Q4_K_XL - calidad, lee imagenes (por defecto)' },
+        [pscustomobject]@{ Model = 'qwen4-compact'; Text = 'Qwen4 Compact - respuestas cortas al instante' })
 }
 
 function Show-StrataModelPicker {

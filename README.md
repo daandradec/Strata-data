@@ -37,11 +37,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start_web_strata.ps1
 
 Sin escribir comandos: haz doble clic en **`Iniciar-Strata.bat`**, o clic derecho sobre
 `start_model_qwen.ps1` → **Ejecutar con PowerShell**. Aparece una ventana para elegir
-**Qwen3.8 IQ3_XXS** (el de siempre), **Qwen4 Compact** (respuestas cortas al instante) o
-**Qwen4 UD-Q4_K_XL** (más calidad y prompts largos más rápidos, lee imágenes; ver
-[la comparación](docs/qwen4-vs-qwen38.md)); *Cancelar* no inicia nada.
-Desde una terminal, `-Model qwen38`, `-Model qwen4-compact` o `-Model qwen4-ud` eligen sin
-ventana; sin `-Model` se inicia Qwen3.8, como antes.
+**Qwen4 UD-Q4_K_XL** (por defecto con Enter: calidad y prompts largos rápidos, lee imágenes;
+ver [la comparación](docs/qwen4-vs-qwen38.md)) o **Qwen4 Compact** (respuestas cortas al
+instante); *Cancelar* no inicia nada.
+Desde una terminal, `-Model qwen4-ud` o `-Model qwen4-compact` eligen sin ventana; sin
+`-Model` se inicia Qwen4 UD-Q4_K_XL. El contexto es de al menos 128K (131072 tokens): si la
+configuración tiene menos, se sube a 131072; si tiene más (por ejemplo 262144), se respeta.
+
+Qwen3.8 IQ3_XXS se borró de este PC, pero su código sigue aquí: tras volver a instalarlo
+(el instalador no cambió), `-Model qwen38` funciona otra vez. Sin el modelo instalado,
+indica qué archivo falta.
 
 Mantén abierta la consola que cargó el modelo. Los lanzadores no matan procesos ajenos.
 

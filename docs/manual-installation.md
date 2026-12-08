@@ -36,7 +36,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_model_q
 powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_web_strata.ps1
 ```
 
-El puerto de la instalación actual es **38181**, el contexto es **131072** tokens
+El puerto de la instalación actual es **38181**, el contexto es de al menos **131072** tokens
+(un valor menor en la configuración se sube a 131072; uno mayor, como 262144, se respeta)
 y los lanzadores leen el puerto del archivo de configuración de Strata. Clonar
 este repo no descarga modelos, no modifica ajustes externos y no inicia servidores.
 Para la extensión, consultar su [guía específica](../extensions/strata-compaction/README.md):
@@ -177,14 +178,18 @@ Test-Path -LiteralPath "$base\Strata\terminal\strata-qwen4-35b-a3b-compact.json"
 No copiar la `.venv` ni los JSON/batches generados de otro computador: contienen
 rutas y decisiones de hardware locales. Tampoco usar el migrador histórico
 `install-iq3_xxs-local.py`, que contiene rutas específicas del equipo original.
-Los lanzadores solo conocen estos dos perfiles (`-Model qwen38` y
-`-Model qwen4-compact`); otro modelo necesita su arranque nativo.
+Los lanzadores conocen tres perfiles: `-Model qwen4-ud` (Qwen4 UD-Q4_K_XL),
+`-Model qwen4-compact` y `-Model qwen38` (Qwen3.8 IQ3_XXS, oculto en la ventana de
+elección); otro modelo necesita su arranque nativo.
 
 ### 4. Arrancar manualmente
 
 Elegir **una** de estas opciones, no ambas para cargar dos servidores. Un modelo a
-la vez en el puerto 38181; `-Model qwen38` (Qwen3.8 IQ3_XXS, predeterminado) o
-`-Model qwen4-compact` (Qwen4 Compact):
+la vez en el puerto 38181; `-Model qwen4-ud` (Qwen4 UD-Q4_K_XL, predeterminado),
+`-Model qwen4-compact` (Qwen4 Compact) o `-Model qwen38` (Qwen3.8 IQ3_XXS). En el PC
+original Qwen3.8 se borró: `-Model qwen38` vuelve a funcionar tras reinstalarlo con los
+pasos de arriba; sin él, el lanzador indica qué archivo falta. La ventana de elección solo
+ofrece UD-Q4_K_XL (por defecto) y Compact:
 
 ```powershell
 # Modelo/API sin navegador:
@@ -212,8 +217,8 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:38181/health'
 Invoke-RestMethod -Uri 'http://127.0.0.1:38181/v1/models'
 ```
 
-El estado esperado incluye `loaded = True`, `max_context = 131072` y el modelo
-`qwen3.8-flash-next-iq3_xxs` o `qwen4-35b-a3b-compact`. Si la carga sigue en curso, esperar y volver a
+El estado esperado incluye `loaded = True`, un `max_context` de al menos `131072` (en este PC, `262144`) y el
+modelo `qwen4-35b-a3b-ud-q4_k_xl`, `qwen4-35b-a3b-compact` o, si se reinstaló, `qwen3.8-flash-next-iq3_xxs`. Si la carga sigue en curso, esperar y volver a
 consultar. Un puerto ocupado por otro servicio no demuestra que Strata esté listo.
 
 ### 6. Integrar Gentle Shell, si se necesita
@@ -228,6 +233,9 @@ Gentle Shell y sus ajustes se preparan por separado; no se instalan al clonar:
 | IDs de los modelos dentro del proveedor | `qwen3.8-flash-next-iq3_xxs`, `qwen4-35b-a3b-compact` |
 | Referencias completas en los ajustes | `strata/qwen3.8-flash-next-iq3_xxs`, `strata/qwen4-35b-a3b-compact` |
 | Ventana de contexto / `maxTokens` | `131072` / `8192` |
+
+Esa tabla es lo que escribe el instalador. En este PC se cambió a mano: Qwen3.8 se quitó, se agregó
+`strata/qwen4-35b-a3b-ud-q4_k_xl` (texto e imágenes) y la ventana de contexto de UD-Q4_K_XL y Compact es `262144`.
 
 El [instalador de un comando](../install/README.md) con `-IntegrarGentleShell` aplica
 estos valores (y pensamiento `high`) con respaldo, sin reemplazar otros modelos.

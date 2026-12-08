@@ -1,14 +1,15 @@
-# Default context: 131072 tokens (128K).
+# Context: at least 131072 tokens (128K); a run config below that is raised to 131072, more (e.g. 262144) is kept.
 # Starts Strata and opens its web app, or opens an already running Strata without loading another model.
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File E:\Strata-data\start_web_strata.ps1
 # PreferredPort defaults to the configured model port. For configured ports above 8099,
 # the implicit maximum follows that port; an explicit MaxPort remains authoritative.
 [CmdletBinding()]
-# -Model picks the model: qwen38 (Qwen3.8 IQ3_XXS, default), qwen4-compact (Qwen4 Compact, fastest short replies)
-# or qwen4-ud (Qwen4 UD-Q4_K_XL: best measured quality and long-prompt speed, reads pictures).
+# -Model picks the model: qwen4-ud (Qwen4 UD-Q4_K_XL, default: best measured quality and long-prompt speed,
+# reads pictures) or qwen4-compact (Qwen4 Compact, fastest short replies). qwen38 (Qwen3.8 IQ3_XXS) is hidden:
+# its model was removed from this PC; it works again after reinstalling it.
 param(
     [string]$StrataRoot,
-    [ValidateSet('qwen38', 'qwen4-compact', 'qwen4-ud')][string]$Model = 'qwen38',
+    [ValidateSet('qwen38', 'qwen4-compact', 'qwen4-ud')][string]$Model = 'qwen4-ud',
     [ValidateRange(1024, 65535)][int]$PreferredPort = 8080,
     [ValidateRange(1024, 65535)][int]$MaxPort = 8099,
     [switch]$NoBrowser
@@ -224,7 +225,12 @@ function Set-StrataDefaultContext {
     $index = [Array]::IndexOf([object[]]$config.args, '--max-context')
     if ($index -lt 0) { $index = [Array]::IndexOf([object[]]$config.args, '--max-ctx') }
     if ($index -lt 0) { throw "Falta --max-context o --max-ctx en $ConfigPath" }
-    if ([string]$config.args[$index + 1] -ne '131072') {
+    # At least 131072: a smaller (or non-numeric) value is raised to 131072 with a backup; 131072 or more
+    # (e.g. 262144) is kept and the file is not rewritten.
+    $current = [long]0
+    $isNumber = [long]::TryParse([string]$config.args[$index + 1], [Globalization.NumberStyles]::None,
+        [Globalization.CultureInfo]::InvariantCulture, [ref]$current)
+    if (-not $isNumber -or $current -lt 131072) {
         $backup = $ConfigPath + '.before-launcher-128k.bak'
         if (-not (Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $ConfigPath -Destination $backup }
         $config.args[$index + 1] = '131072'
@@ -255,8 +261,8 @@ for ($candidate = $PreferredPort; $candidate -le $MaxPort; $candidate++) {
     if (-not (Test-StrataPortAvailable -Port $candidate)) {
         $health = Get-StrataHealth -Port $candidate
         if ($null -ne $health) {
-            if (-not $health.PSObject.Properties['max_context'] -or $health.max_context -ne 131072) {
-                throw 'Strata ya esta activo con otro contexto. Cierra la consola que lo inicio y vuelve a ejecutar este script para iniciar con 131072 tokens.'
+            if (-not $health.PSObject.Properties['max_context'] -or $health.max_context -lt 131072) {
+                throw 'Strata ya esta activo con otro contexto. Cierra la consola que lo inicio y vuelve a ejecutar este script para iniciar con al menos 131072 tokens.'
             }
             if ($modelConfig.PSObject.Properties['model_name'] -and $health.PSObject.Properties['model'] -and
                 [string]$health.model -ne [string]$modelConfig.model_name) {

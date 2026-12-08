@@ -12,6 +12,8 @@ import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# The model both launchers start when no -Model is given (Qwen4 UD-Q4_K_XL).
+DEFAULT_STEM = "qwen4-35b-a3b-ud-q4_k_xl"
 
 
 def quote(path):
@@ -62,8 +64,8 @@ class LauncherTests(unittest.TestCase):
         python.parent.mkdir(parents=True)
         # The tests must reject/reuse before this invalid executable can run.
         python.touch()
-        (self.root / "run-iq3_xxs.bat").write_text("@exit /b 97\n")
-        self.config = self.root / "strata-iq3_xxs.json"
+        (self.root / f"run-{DEFAULT_STEM}.bat").write_text("@exit /b 97\n")
+        self.config = self.root / f"strata-{DEFAULT_STEM}.json"
 
     def cleanup(self):
         # Validate the resolved target before TemporaryDirectory recursively removes it.
@@ -93,7 +95,7 @@ class LauncherTests(unittest.TestCase):
     def unchanged(self):
         self.assertEqual(self.config.read_bytes(), self.before)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()),
-                         [".venv", "run-iq3_xxs.bat", "strata-iq3_xxs.json"])
+                         [".venv", f"run-{DEFAULT_STEM}.bat", f"strata-{DEFAULT_STEM}.json"])
 
     def reused(self, result, port):
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -160,7 +162,12 @@ class LauncherTests(unittest.TestCase):
             self.configure(port)
             self.rejected(self.invoke("-NoBrowser"),
                           "Strata ya esta activo con otro contexto. Cierra la consola que lo inicio y vuelve "
-                          "a ejecutar este script para iniciar con 131072 tokens.")
+                          "a ejecutar este script para iniciar con al menos 131072 tokens.")
+
+    def test_web_reuses_a_server_with_more_than_128k_context(self):
+        with mock_api(context=262144) as port:
+            self.configure(port)
+            self.reused(self.invoke("-NoBrowser"), port)
 
 
     # ---- model selection (-Model) and the 0.2.x terminal\ layout
@@ -239,25 +246,38 @@ class LauncherTests(unittest.TestCase):
                         self.root / "terminal/.venv/Scripts/python.exe")
         return config
 
-    def test_compact_cold_start_reaches_the_server_for_both_launchers(self):
+    def cold_start(self, ctx, main):
+        """Start Compact with a fake server; return its config path and the config bytes before the run."""
+        shutil.rmtree(self.root / "terminal", ignore_errors=True)
+        config = self.compact_config(ctx)
+        before = config.read_bytes()
+        result = self.invoke("-NoBrowser" if not main else "", "-Model qwen4-compact",
+                             main=main, sibling_layout=True)
+        # The fake start script exits at once: reaching it proves the context step passed.
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Falta --max-context", result.stderr)
+        self.assertTrue(result.stderr.startswith("El servidor termino antes de lo esperado."), result.stderr)
+        self.assertIn("Cargando Qwen4 Compact.", result.stdout)
+        return config, before
+
+    def test_compact_cold_start_raises_a_context_below_128k_for_both_launchers(self):
         for main in (True, False):
-            for ctx in ("131072", "65536"):
+            for ctx in ("65536", "auto"):
                 with self.subTest(main=main, ctx=ctx):
-                    shutil.rmtree(self.root / "terminal", ignore_errors=True)
-                    config = self.compact_config(ctx)
-                    before = json.loads(config.read_text())
-                    result = self.invoke("-NoBrowser" if not main else "", "-Model qwen4-compact",
-                                         main=main, sibling_layout=True)
-                    # The fake start script exits at once: reaching it proves the context step passed.
-                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertNotIn("Falta --max-context", result.stderr)
-                    self.assertTrue(result.stderr.startswith("El servidor termino antes de lo esperado."),
-                                    result.stderr)
-                    self.assertIn("Cargando Qwen4 Compact.", result.stdout)
-                    before["args"][3] = "131072"
-                    self.assertEqual(json.loads(config.read_text()), before)
+                    config, before = self.cold_start(ctx, main)
+                    expected = json.loads(before)
+                    expected["args"][3] = "131072"
+                    self.assertEqual(json.loads(config.read_text()), expected)
                     backup = Path(str(config) + ".before-launcher-128k.bak")
-                    self.assertEqual(backup.exists(), ctx != "131072")
+                    self.assertEqual(backup.read_bytes(), before)
+
+    def test_compact_cold_start_keeps_a_context_of_128k_or_more_byte_identical(self):
+        for main in (True, False):
+            for ctx in ("131072", "262144"):
+                with self.subTest(main=main, ctx=ctx):
+                    config, before = self.cold_start(ctx, main)
+                    self.assertEqual(config.read_bytes(), before)
+                    self.assertEqual(sorted(p.name for p in config.parent.glob(config.name + "*")), [config.name])
 
     def test_picker_only_for_right_click_run_with_powershell(self):
         script = ROOT / "start_model_qwen.ps1"
@@ -280,18 +300,23 @@ class LauncherTests(unittest.TestCase):
                                         timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
                 self.assertEqual((result.returncode, result.stdout.strip(), result.stderr), (0, expected, ""))
 
-    def test_main_without_model_from_a_program_starts_qwen38_without_asking(self):
-        self.configure(38181)
-        # No -Model and not launched from Explorer: the old default applies and no window is shown.
-        expected = self.root / "run-iq3_xxs.bat"
-        self.assertTrue(expected.exists())
+    def test_main_without_model_from_a_program_starts_qwen4_ud_without_asking(self):
+        # No -Model and not launched from Explorer: Qwen4 UD-Q4_K_XL starts and no window is shown.
+        # Only the UD files exist, so reaching its configured (occupied) port proves UD was chosen.
         with mock_api() as port:
             self.configure(port)
-            result = self.invoke("", main=True)
-            self.assertEqual(result.stderr.strip(),
-                             "El puerto configurado ya esta ocupado. Este script no detiene servidores ajenos. "
-                             "Para abrir Strata existente, usa start_web_strata.ps1.")
-            self.unchanged()
+            self.rejected(self.invoke("", main=True),
+                          "El puerto configurado ya esta ocupado. Este script no detiene servidores ajenos. "
+                          "Para abrir Strata existente, usa start_web_strata.ps1.")
+
+    def test_web_without_model_reuses_qwen4_ud(self):
+        with mock_api(model="qwen4-35b-a3b-ud-q4_k_xl") as port:
+            config = self.terminal_layout(port, DEFAULT_STEM, "qwen4-35b-a3b-ud-q4_k_xl")
+            before = config.read_bytes()
+            result = self.invoke("-NoBrowser")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"Strata ya esta activo: http://127.0.0.1:{port}", result.stdout)
+            self.assertEqual(config.read_bytes(), before)
 
     def test_double_click_wrapper_asks_for_the_model(self):
         wrapper = (ROOT / "Iniciar-Strata.bat").read_bytes()
@@ -303,21 +328,29 @@ class LauncherTests(unittest.TestCase):
         expected = self.root / "run-qwen4-35b-a3b-compact.bat"
         self.rejected(self.invoke("-Model qwen4-compact", main=True), f"No se encontro {expected}")
 
-    def test_both_launchers_accept_qwen4_ud(self):
+    def test_both_launchers_accept_qwen4_ud_explicitly(self):
+        with mock_api() as port:
+            self.configure(port)
+            self.reused(self.invoke("-NoBrowser", "-Model qwen4-ud"), port)
+            self.rejected(self.invoke("-Model qwen4-ud", main=True),
+                          "El puerto configurado ya esta ocupado. Este script no detiene servidores ajenos. "
+                          "Para abrir Strata existente, usa start_web_strata.ps1.")
+
+    def test_hidden_qwen38_still_accepted_and_reports_a_missing_install(self):
         self.configure(38181)
         # The model launcher looks for the start script first, the web launcher for the run config first.
-        for main, missing in ((True, "run-qwen4-35b-a3b-ud-q4_k_xl.bat"), (False, "strata-qwen4-35b-a3b-ud-q4_k_xl.json")):
+        for main, missing in ((True, "run-iq3_xxs.bat"), (False, "strata-iq3_xxs.json")):
             with self.subTest(main=main):
-                options = ("-Model qwen4-ud",) if main else ("-NoBrowser", "-Model qwen4-ud")
+                options = ("-Model qwen38",) if main else ("-NoBrowser", "-Model qwen38")
                 self.rejected(self.invoke(*options, main=main), f"No se encontro {self.root / missing}")
 
-    def test_picker_offers_the_three_models_with_qwen38_first(self):
+    def test_picker_offers_ud_first_then_compact(self):
         code = ". " + quote(ROOT / "start_model_qwen.ps1") + " -FunctionsOnly; (Get-StrataModelChoices | ForEach-Object { $_.Model }) -join ','"
         result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                                  "-Command", code], capture_output=True, text=True, timeout=20,
                                 creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual((result.returncode, result.stdout.strip(), result.stderr),
-                         (0, "qwen38,qwen4-compact,qwen4-ud", ""))
+                         (0, "qwen4-ud,qwen4-compact", ""))
 
 
 if __name__ == "__main__":
