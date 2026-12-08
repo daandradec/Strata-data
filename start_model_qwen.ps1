@@ -236,7 +236,13 @@ function Set-StrataAutoFitArg {
 function Get-StrataSharedSettingsPath {
     # serve keeps the Chat settings shared with other apps next to the config it was started with.
     param([string]$ConfigPath)
-    return [IO.Path]::ChangeExtension($ConfigPath, $null) + '.shared-settings.json'
+    return ($ConfigPath -replace '\.[^.\\/]*$', '') + '.shared-settings.json'
+}
+
+function Get-StrataAutoFitHash {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    return [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($Path)))
 }
 
 function Write-StrataAutoFitConfig {
@@ -267,21 +273,51 @@ function Write-StrataAutoFitConfig {
     if (Test-Path -LiteralPath $shared) {
         Copy-Item -LiteralPath $shared -Destination (Get-StrataSharedSettingsPath -ConfigPath $copy) -Force
     }
+    # Where the copy's Chat settings go back to, and how that file was at start (Sync-StrataAutoFitChatSettings).
+    $origin = [ordered]@{ shared = $shared; hash = (Get-StrataAutoFitHash $shared); owner = $PID }
+    [IO.File]::WriteAllText(($copy -replace '\.json$', '.origin.json'), ($origin | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     return $copy
+}
+
+function Sync-StrataAutoFitChatSettings {
+    # serve saves Chat settings next to the copy it runs with: carry changes back to the person's file. Never throws.
+    param([string]$Path)
+    try {
+        $marker = $Path -replace '\.json$', '.origin.json'
+        if (-not (Test-Path -LiteralPath $marker)) { return }
+        $origin = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+        $temp = Get-StrataSharedSettingsPath -ConfigPath $Path
+        $now = Get-StrataAutoFitHash $temp
+        if ($now -eq $origin.hash) { return }
+        $real = [string]$origin.shared
+        if ((Get-StrataAutoFitHash $real) -ne $origin.hash) {
+            if ($null -eq $now) { Write-Host ('Aviso: ' + $real + ' cambio durante este arranque; no lo sobrescribo ni lo borro.'); return }
+            $saved = ($real -replace '\.json$', '') + '.autofit-' + $origin.owner + '.json'
+            Copy-Item -LiteralPath $temp -Destination $saved -Force -ErrorAction Stop
+            Write-Host ('Aviso: ' + $real + ' cambio durante este arranque; no lo sobrescribo. Los ajustes del Chat de este arranque quedan en ' + $saved + '.')
+        } elseif ($null -eq $now) { Remove-Item -LiteralPath $real -Force -ErrorAction Stop }
+        else {
+            Copy-Item -LiteralPath $temp -Destination ($real + '.autofit-' + $origin.owner + '.tmp') -Force -ErrorAction Stop
+            Move-Item -LiteralPath ($real + '.autofit-' + $origin.owner + '.tmp') -Destination $real -Force -ErrorAction Stop
+        }
+    } catch { Write-Host ('No pude guardar los ajustes del Chat de este arranque: ' + $_.Exception.Message) }
 }
 
 function Remove-StrataAutoFitConfig {
     param([string]$Path)
-    foreach ($file in @($Path, (Get-StrataSharedSettingsPath -ConfigPath $Path))) {
+    Sync-StrataAutoFitChatSettings -Path $Path
+    foreach ($file in @($Path, (Get-StrataSharedSettingsPath -ConfigPath $Path), ($Path -replace '\.json$', '.origin.json'))) {
         Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
     }
 }
 
 function Remove-StrataStaleAutoFitConfigs {
     # A start closed by force cannot remove its copy; drop copies (and their chat settings) whose process is gone.
-    foreach ($file in @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'strata-autofit-*' -File -ErrorAction SilentlyContinue)) {
+    $files = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'strata-autofit-*' -File -ErrorAction SilentlyContinue)
+    foreach ($file in @($files | Sort-Object { $_.Name -notlike '*.origin.json' })) {
         if ($file.Name -match '^strata-autofit-.+-(\d+)\.') {
             if ($null -eq (Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue)) {
+                if ($file.Name -like '*.origin.json') { Sync-StrataAutoFitChatSettings -Path ($file.FullName -replace '\.origin\.json$', '.json') }
                 Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
             }
         }
@@ -310,6 +346,7 @@ function Resolve-StrataAutoFitConfig {
     $copy = Write-StrataAutoFitConfig -ConfigPath $ConfigPath -Model $Model -Context $fit.Context -Slots $fit.Slots `
         -VramReserveMiB $fit.VramReserveMiB -RamBudgetMiB $fit.RamBudgetMiB
     Write-Host ('Ajuste solo para este arranque: ' + $copy + ' (tu configuracion no cambia).')
+    Write-Host 'Los ajustes del Chat se guardan en los tuyos al cerrar; los cambios en Settings de la pagina web solo valen para este arranque (editan la copia temporal).'
     return $copy
 }
 # ---- auto-fit end

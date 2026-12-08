@@ -20,6 +20,11 @@ COMPACT_RAM_REFUSAL = ("No arranco Qwen4 Compact: no cabe ni con 131072 tokens y
                        "5.0 GB RAM). Faltan 4.3 GB de RAM. Para liberar RAM cierra Docker Desktop/WSL, navegadores "
                        "u otros programas grandes. Luego vuelve a ejecutar este script.")
 
+CHAT_SETTINGS_NOTE = ("Los ajustes del Chat se guardan en los tuyos al cerrar; los cambios en Settings de la pagina "
+                      "web solo valen para este arranque (editan la copia temporal).")
+CHAT_SETTINGS_CONFLICT = ("Aviso: {real} cambio durante este arranque; no lo sobrescribo. Los ajustes del Chat de este "
+                          "arranque quedan en {saved}.")
+
 
 def powershell(code, env=None):
     return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
@@ -427,6 +432,7 @@ class LauncherTests(unittest.TestCase):
                 notes = [line for line in lines if line.startswith("Ajuste solo para este arranque: ")]
                 self.assertEqual(len(notes), 1, result.stdout)
                 self.assertIn(str(copy), notes[0])
+                self.assertIn(CHAT_SETTINGS_NOTE, lines)
                 self.assertIn("Cargando Qwen4 Compact.", result.stdout)
                 self.assertEqual(config.read_bytes(), before)
                 self.assertEqual(sorted(p.name for p in config.parent.glob(config.name + "*")), [config.name])
@@ -470,6 +476,51 @@ class LauncherTests(unittest.TestCase):
                             env=self.environment())
         self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
         return result.stdout.strip()
+
+    def chat_settings_round(self, start, edit, meanwhile=None, stale=False):
+        """Person's Chat settings `start` (None: no file); serve leaves `edit` next to the copy (None: deleted);
+        `meanwhile` lands in the person's file during the start. Returns (person's file text or None, output)."""
+        config, real = self.fixture / "run.json", self.fixture / "run.shared-settings.json"
+        config.write_text(json.dumps(dict(args=["--max-ctx", "262144"])))
+        real.unlink(missing_ok=True)
+        if start is not None:
+            real.write_text(start)
+        copy = Path(self.run_functions("Write-StrataAutoFitConfig -ConfigPath " + quote(config) +
+                                       " -Model qwen4-compact -Context 131072"))
+        temp = copy.with_name(copy.stem + ".shared-settings.json")
+        temp.unlink(missing_ok=True) if edit is None else temp.write_text(edit)
+        if meanwhile is not None:
+            real.write_text(meanwhile)
+        # stale: the start's process is gone and the next start's cleanup finds its files.
+        out = self.run_functions("Remove-StrataStaleAutoFitConfigs" if stale else
+                                 "Remove-StrataAutoFitConfig -Path " + quote(copy))
+        self.assertEqual(self.autofit_copies(), [])
+        return (real.read_text() if real.exists() else None), out
+
+    def test_chat_settings_changed_during_a_fitted_start_reach_the_persons_file(self):
+        for stale in (False, True):
+            with self.subTest(stale=stale):
+                self.assertEqual(self.chat_settings_round('{"a": 1}', '{"a": 2}', stale=stale), ('{"a": 2}', ""))
+                self.assertEqual(self.chat_settings_round('{"a": 1}', None, stale=stale), (None, ""))
+                self.assertEqual(self.chat_settings_round(None, '{"b": 1}', stale=stale), ('{"b": 1}', ""))
+                self.assertEqual(self.chat_settings_round(None, None, stale=stale), (None, ""))
+
+    def test_unchanged_chat_settings_leave_the_persons_file_alone(self):
+        self.assertEqual(self.chat_settings_round('{"a": 1}', '{"a": 1}'), ('{"a": 1}', ""))
+        self.assertEqual(self.chat_settings_round('{"a": 1}', '{"a": 1}', meanwhile='{"a": 3}'), ('{"a": 3}', ""))
+        self.assertEqual(list(self.fixture.glob("run.shared-settings.autofit-*")), [])
+
+    def test_chat_settings_changed_on_both_sides_keep_the_persons_file_and_save_the_copy_next_to_it(self):
+        for stale in (False, True):
+            with self.subTest(stale=stale):
+                for old in self.fixture.glob("run.shared-settings.autofit-*"):
+                    old.unlink()
+                text, out = self.chat_settings_round('{"a": 1}', '{"a": 2}', meanwhile='{"a": 3}', stale=stale)
+                self.assertEqual(text, '{"a": 3}')
+                saved = list(self.fixture.glob("run.shared-settings.autofit-*.json"))
+                self.assertEqual([p.read_text() for p in saved], ['{"a": 2}'])
+                self.assertEqual(out, CHAT_SETTINGS_CONFLICT.format(real=self.fixture / "run.shared-settings.json",
+                                                                    saved=saved[0]))
 
     def test_autofit_copy_changes_only_the_fitted_values(self):
         compact = self.fixture / "compact.json"

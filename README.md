@@ -62,7 +62,9 @@ programas. Si todo cabe, arranca igual que siempre (`Memoria suficiente: ...`). 
 mayor a menor: el contexto configurado con sus conversaciones, luego 1 conversación con 262144,
 196608 y 131072 tokens, y arranca con lo primero que quepa (`Memoria justa: ...`). Esos cambios van
 en una copia temporal de la configuración que se borra al cerrar; tu archivo de configuración no se
-toca. Si ni 131072 tokens con 1 conversación caben, **no arranca** y dice cuánta RAM o VRAM falta y
+toca. Los ajustes del Chat que cambies en ese arranque se guardan en los tuyos al cerrar (si tu
+archivo cambió mientras tanto, no se sobrescribe y se guardan al lado como `*.autofit-<pid>.json`);
+los cambios en Settings de la página web solo valen para ese arranque. Si ni 131072 tokens con 1 conversación caben, **no arranca** y dice cuánta RAM o VRAM falta y
 qué cerrar (Docker Desktop/WSL, navegadores, programas que usen la tarjeta gráfica). Sin
 `nvidia-smi` arranca con la configuración tal cual y lo avisa.
 
